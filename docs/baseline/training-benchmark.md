@@ -17,7 +17,7 @@ make training-benchmark                                  # the CI gate: exit 0 p
 make training-benchmark ARGS="--update-baseline"         # rewrite baseline.json (only ever up)
 make training-benchmark ARGS="--update-baseline --allow-lower 'reason'"
 make training-benchmark ARGS="--quick"                   # 2-day runs, report only
-make training-benchmark ARGS="--qa-eval --jobs 12"       # local only, about 5.5 minutes
+make training-benchmark ARGS="--qa-eval --jobs 12"       # local only, about 40 minutes
 ```
 
 | Flag | Meaning |
@@ -331,7 +331,7 @@ These are the scores of the unmodified planner as checked in. The reports are by
 qa-eval runs `scripts/mutation.py`'s `run_mutants` over `sdk/training/planner.py` and `sdk/training/strategy.py`. A custom runner does three things in every mutant workspace:
 
 1. **Import probe**: `python -c "import sdk.training"`. A mutant that breaks the import is classified `invalid-strategy`, and its channels are skipped. In practice these are the strategy mutants that `TrainingStrategy` validation rejects at import, for example a band edge that no longer tiles.
-2. **tests channel**: `scripts/ci.py test --names tests.test_training_planner tests.test_training_parse tests.test_training_benchmark`.
+2. **tests channel**: `scripts/ci.py test --names tests.test_training_planner tests.test_training_parse tests.test_crew_plan tests.test_training_benchmark`. These are the blocking mutation gate's suites for the two targets (`automation/mutation/config.json`) plus the benchmark's own tests. `QaEvalTests.test_qa_test_modules_match_the_mutation_gate_for_the_qa_targets` fails when the two lists drift apart.
 3. **benchmark channel**: the gate (`training_benchmark.py --gate --json - --quiet`) in a subprocess inside the workspace, because the mutated planner can only be imported there. It runs with `TRAINING_BENCHMARK_CHILD` set, so it compares two in-process runs and starts no determinism child. The outcomes:
    - Exit 0 is a pass.
    - Exit 1 is "detected", with the gate's reasons.
@@ -380,6 +380,33 @@ A smoke run of six mutants (`--only` the ids below, `--jobs 4`) took 55 s. It fo
 | `sdk/training/strategy.py:297:37:constant:0` | primary T1 band high 50 to 51 | invalid-strategy | (the bands no longer tile: import fails) |
 
 ### qa-eval results
+
+Measured on 2026-11-28 on the `training-qa-eval-alignment` change (branch `fix/training-qa-eval-alignment`, on `origin/main` at `2d784bb`), with both channels:
+
+```bash
+.venv/bin/python scripts/training_benchmark.py --qa-eval --jobs 12 --json qa.json --markdown qa.md
+```
+
+The run exited 0, with the qa-eval passing, in about 42 minutes of wall time (about 3.6 hours of CPU time).
+
+| Rate | Value | Over |
+| --- | ---: | --- |
+| Benchmark channel | 0.273 | 192 of 703 importable |
+| Tests channel | 1.000 | 703 of 703 importable |
+| Detection, gated (minimum 0.9) | 1.000 | 811 of 811 eligible |
+| Detection, importable only | 1.000 | 703 of 703 importable |
+
+| Target | Mutants | Invalid strategy | Both | Tests-only | Benchmark-only | Drift-only | Neither | Benchmark rate | Detection |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sdk/training/planner.py` | 537 | 0 | 158 | 379 | 0 | 0 | 0 | 0.294 | 1.000 |
+| `sdk/training/strategy.py` | 274 | 108 | 34 | 132 | 0 | 0 | 0 | 0.205 | 1.000 |
+| **total** | **811** | **108** | **192** | **511** | **0** | **0** | **0** | **0.273** | **1.000** |
+
+No mutant was incompetent, equivalent, benchmark-only, drift-only or caught by neither channel. `qa_eval.equivalent` stays empty, and no entry was reported stale.
+
+Before this change, the same command on `2d784bb` exited 1: gated detection 0.536, with `sdk/training/planner.py` at 0.385 (207 caught by the tests, 158 of them also by the benchmark, 330 drift-only) and `sdk/training/strategy.py` at 0.832 (46 drift-only). The cause was the tests channel, not the benchmark: `QA_TEST_MODULES` still listed only `tests.test_training_planner`, `tests.test_training_parse` and `tests.test_training_benchmark`, while the blocking mutation gate also runs `tests.test_crew_plan` against both targets. The drift-only mutants sat in `planner.py` lines 440-806 and `strategy.py` lines 344-431, behaviour the other three modules do not check. Adding that one module, with no new behaviour test and no production change, killed all 376 drift-only mutants. The benchmark channel is unchanged (192 mutants), because no planner, strategy or scenario code changed.
+
+#### Earlier run (2026-11-26)
 
 Measured on 2026-11-26 on the live-research-names fix (the commit after `5671451` that changes the gates to 101 / 201 / 203), with both channels:
 
@@ -646,7 +673,7 @@ The gate passed: required scored 100.000000 (129 of 129 traces) and holdout 100.
 - QA2 D9 (`classify_resolution` drops the complete-roster check): caught only by `test_training_attempts` (`PureCoreTests.test_classify_resolution_table`, the roster-unread row). FakePss cannot serve a roster that is incomplete while the attempted crew member is still present (one malformed crew record, say). That would also need a fake extension.
 - Non-critical survivors, published only: `guard-latch-off`, `recheck-off-frozen` and `tie-input-order` (see the survivors above).
 
-**Legacy qa-eval (simulator mutants), reported, not fixed here.** `.venv/bin/python scripts/training_benchmark.py --qa-eval --jobs 12` on `9d8b623` exits 1: gated detection 0.536 (minimum 0.9), 0.465 over the 703 importable mutants. `sdk/training/planner.py` scores 0.385 (537 mutants: 207 caught by tests, 158 by the benchmark, 330 drift-only) and `sdk/training/strategy.py` 0.832. The same command on a clean export of `origin/main` at `b833a16` gives byte-for-byte the same overall figures and per-target table, so this slice did not cause it: it predates the slice, and the 2026-11-25 run above (415 eligible mutants) predates the SPEC-14 planner changes. This slice changes neither `scripts/training_benchmark.py`, its qa-eval test list nor `sdk/training/*`, so it cannot repair it within its allowed files. The blocking gates, `make training-benchmark` (composite 67.261087, PASS) and `make mutation` (every blocking target at 100%), pass on `9d8b623`.
+**Legacy qa-eval (simulator mutants), reported, not fixed here.** `.venv/bin/python scripts/training_benchmark.py --qa-eval --jobs 12` on `9d8b623` exits 1: gated detection 0.536 (minimum 0.9), 0.465 over the 703 importable mutants. `sdk/training/planner.py` scores 0.385 (537 mutants: 207 caught by tests, 158 by the benchmark, 330 drift-only) and `sdk/training/strategy.py` 0.832. The same command on a clean export of `origin/main` at `b833a16` gives byte-for-byte the same overall figures and per-target table, so this slice did not cause it: it predates the slice, and the 2026-11-25 run above (415 eligible mutants) predates the SPEC-14 planner changes. This slice changes neither `scripts/training_benchmark.py`, its qa-eval test list nor `sdk/training/*`, so it cannot repair it within its allowed files. The blocking gates, `make training-benchmark` (composite 67.261087, PASS) and `make mutation` (every blocking target at 100%), pass on `9d8b623`. Fixed later by the `training-qa-eval-alignment` slice, which adds `tests.test_crew_plan` to the qa-eval tests channel: see [qa-eval results](#qa-eval-results).
 
 **Fix round 2 notes.** D15 needed an account that moves from training-v1 to training-v2. The training-v1 control's lost reply is not applied, so its crew member stays idle. That journals an unknown start but writes no attempt store. The variant then provisions the store and runs a training-v2 dry run while the crew member is out of the training room, so the dry run completes and plans no start. The crew member then moves back, and execute plans the same crew member and course. Only the runner's journal check refuses them. A dry run that planned the start would itself refuse on the journal's uncertainty and leave no stamped plan, and execute would then stop at `dry_run_stale` on both revisions. The `hold_lock` option now holds only the declared identity's lock: holding every lock file present also held a lock keyed by alias, which is how D1 hid from the existing `~held` variant (`resolve-ignores-lock` is unchanged on the clean revision). D13's variant runs the dry run just after a UTC midnight on the fake clock, so 24 hours and one second later is always the next calendar day. `DerivedOptionTests.test_a_dry_run_exactly_24_hours_old_still_qualifies` pins the boundary: exactly 24 hours still starts.
 
