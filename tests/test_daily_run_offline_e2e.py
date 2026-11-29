@@ -1239,6 +1239,21 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
         self.assertNotIn("upgradeRooms failed", daily.log)
         assert_protocol_clean(self, daily.fake)
 
+    def test_regression_a_ship_upgrade_id_of_zero_holds_no_slot_in_the_shared_pool(self):
+        # "0" means no ship upgrade on both sides (client and fake): with only room 105 under way, level 2 leaves 3
+        # research slots, and the fourth construction slot stays for room work.
+        world = world_with_advanced_engineering(4)
+        world.ship.upgrade_design_id = "0"
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        adds = [(e.params.get("researchDesignId"), e.error) for e in daily.by_step()["upgradeResearches"]
+                if e.path == "/ResearchService/AddResearch"]
+        self.assertEqual(adds, [("10", None), ("20", None), ("32", None)])
+        self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20", "32"])
+        self.assertIn("Advanced Engineering Lv2: 3 of 4 construction slots free for research (1 under way).",
+                      daily.log)
+        assert_protocol_clean(self, daily.fake)
+
     def test_a_refusal_after_the_first_start_is_the_cap_and_not_a_failure(self):
         world = world_with_advanced_engineering(3)
         daily = run_daily(FakePss(world))

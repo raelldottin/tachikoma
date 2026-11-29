@@ -139,6 +139,21 @@ class LevelDetectionTests(unittest.TestCase):
         self.assertEqual(advanced_engineering_level(["x", None, *AE_DESIGNS], ["30", None, 7]), 0)
         self.assertEqual(advanced_engineering_level(["x", AE_DESIGNS[0]], [None, research("30")]), 1)
 
+    def test_regression_an_id_less_design_never_matches_an_id_less_completed_record(self):
+        # Both ids missing read as None on each side: None must not match None and complete the course.
+        idless = [{"@RootResearchDesignId": "30", "@ResearchName": "Advanced Engineering Lv3"}]
+        self.assertEqual(advanced_engineering_level(idless, [{"@ResearchState": "Completed"}]), 0)
+        self.assertEqual(advanced_engineering_level([*AE_DESIGNS[:1], *idless],
+                                                    [research("30"), {"@ResearchState": "Completed"}]), 1)
+
+    def test_regression_the_first_design_of_a_repeated_id_decides_the_level(self):
+        # A payload repeating a design id: the first design in payload order is the one read, never a later duplicate.
+        repeated = [design("30", "30", "Advanced Engineering Lv3"), design("30", "30", "Advanced Engineering Lv1")]
+        self.assertEqual(advanced_engineering_level(repeated, [research("30")]), 3)
+        self.assertEqual(advanced_engineering_level(repeated[::-1], [research("30")]), 1)
+        named = [d["@ResearchName"] for d in researching_designs(repeated, [research("30", "Researching")])]
+        self.assertEqual(named, ["Advanced Engineering Lv3"])
+
 
 class InProgressTests(unittest.TestCase):
     DESIGNS = [design("1", "1", "Fitness 101"), design("10", "10", "Education 101"), *AE_DESIGNS]
