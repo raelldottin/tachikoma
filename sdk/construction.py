@@ -6,20 +6,24 @@ the server refuses a further start with "You cannot build or upgrade more rooms.
 to be completed."
 
 Records are the parsed XML mappings the client reads: ``ListAllResearchDesigns2`` designs, ``ListAllResearches``
-records and the ``GetShipByUserId`` ``Ship``. Entries that are not mappings are ignored.
+records and the ``GetShipByUserId`` ``Ship``. In a list of records, entries that are not mappings are ignored; their
+attribute values are expected to be hashable, as the parsed XML text is. The functions are not total. For example,
+``constructions_in_progress`` raises TypeError for a ship that is not a mapping, and ``construction_capacity``,
+``needs_ship_read`` and ``research_slots`` raise ValueError for a level that is not an integer from 0 to 3.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from types import MappingProxyType
 from typing import Any
 
 # Exact @ResearchName of each course -> the Advanced Engineering level it completes. No alias, no case folding.
-ADVANCED_ENGINEERING_COURSES = {
+ADVANCED_ENGINEERING_COURSES = MappingProxyType({
     "Advanced Engineering Lv1": 1,
     "Advanced Engineering Lv2": 2,
     "Advanced Engineering Lv3": 3,
-}
+})
 # Construction slots by Advanced Engineering level (the index): 2 + level. Owner, 2026-11-29.
 CONSTRUCTION_SLOTS = (2, 3, 4, 5)
 # @UpgradeShipDesignId values that mean no ship upgrade is under way (the rule Client._tryUpgradeShip applies).
@@ -105,10 +109,35 @@ def research_free_slots(capacity: int, in_progress_total: int, researching: int)
 
     The shared pool's free slots, but never more than ``capacity - 1`` research in all: research never holds the last
     slot, which stays for room or ship work (the daily run starts room work after research). Rooms and the ship
-    upgrade already under way count against the pool, so they may hold that slot and leave none free. At level 0 with no ship read (``in_progress_total`` equal to
-    ``researching``) this is one start when no research is running and none otherwise.
+    upgrade already under way count against the pool, so they may hold that slot and leave none free. At level 0 with
+    no ship read (``in_progress_total`` equal to ``researching``) this is one start when no research is running and
+    none otherwise.
     """
     return max(0, min(capacity - in_progress_total, (capacity - 1) - researching))
+
+
+def needs_ship_read(level: int, researching: int) -> bool:
+    """Whether the ship must be read to count rooms and the ship upgrade under way before research starts.
+
+    Never at level 0, where research alone decides, nor when research in progress already fills the research bound
+    (``capacity - 1``), where nothing the ship shows can free a slot. Raises ValueError for a level outside 0 to 3.
+    """
+    capacity = construction_capacity(level)
+    return level > 0 and research_free_slots(capacity, researching, researching) > 0
+
+
+def research_slots(level: int, researching: int, in_progress_total: int | None) -> int:
+    """Research starts allowed at ``level`` with ``researching`` research in progress.
+
+    ``in_progress_total`` counts all constructions under way (research, upgrading rooms and the ship upgrade), or is
+    None when the ship is unknown (not read, or the read failed). At level 0 or with the ship unknown the level-0
+    rule applies whatever the level: one start when no research runs, none otherwise. Otherwise this is
+    ``research_free_slots`` at the level's capacity. Raises ValueError for a level outside 0 to 3.
+    """
+    capacity = construction_capacity(level)
+    if level == 0 or in_progress_total is None:
+        return research_free_slots(construction_capacity(0), researching, researching)
+    return research_free_slots(capacity, in_progress_total, researching)
 
 
 def research_candidates(research_designs: Any, researches: Any) -> list[Mapping]:

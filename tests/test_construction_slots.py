@@ -10,7 +10,7 @@ machine and no real credentials are used.
 import collections
 import logging
 import unittest
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import parse_qsl, urlsplit
 from xml.sax.saxutils import quoteattr
@@ -22,8 +22,10 @@ from sdk.construction import (
     advanced_engineering_level,
     construction_capacity,
     constructions_in_progress,
+    needs_ship_read,
     research_candidates,
     research_free_slots,
+    research_slots,
     researching_designs,
 )
 from sdk.device import Device
@@ -56,6 +58,9 @@ class CapacityTableTests(unittest.TestCase):
     def test_course_names_map_to_levels_one_to_three(self):
         self.assertEqual(ADVANCED_ENGINEERING_COURSES, {"Advanced Engineering Lv1": 1, "Advanced Engineering Lv2": 2,
                                                         "Advanced Engineering Lv3": 3})
+        self.assertIsInstance(ADVANCED_ENGINEERING_COURSES, MappingProxyType)
+        with self.assertRaises(TypeError):
+            ADVANCED_ENGINEERING_COURSES["Advanced Engineering Lv4"] = 4
 
 
 class FreeSlotTests(unittest.TestCase):
@@ -71,6 +76,40 @@ class FreeSlotTests(unittest.TestCase):
         for args, expected in self.TABLE:
             with self.subTest(args=args):
                 self.assertEqual(research_free_slots(*args), expected)
+
+
+class SlotPolicyTests(unittest.TestCase):
+    # (level, research in progress) -> whether the ship must be read: never at level 0, nor when research alone
+    # already fills the research bound (capacity - 1).
+    SHIP_READ = (
+        ((0, 0), False), ((0, 1), False), ((1, 0), True), ((1, 1), True), ((1, 2), False), ((2, 2), True),
+        ((2, 3), False), ((3, 0), True), ((3, 3), True), ((3, 4), False), ((3, 9), False),
+    )
+    # (level, research in progress, in progress in total or None when the ship is unknown) -> research starts.
+    SLOTS = (
+        ((0, 0, None), 1), ((0, 1, None), 0), ((0, 0, 0), 1), ((0, 1, 1), 0), ((0, 0, 5), 1), ((0, 2, 2), 0),
+        ((1, 0, None), 1), ((3, 0, None), 1), ((3, 1, None), 0), ((3, 2, None), 0),  # the ship unknown: level 0 rule
+        ((1, 0, 0), 2), ((1, 0, 1), 2), ((1, 0, 2), 1), ((1, 0, 3), 0), ((1, 1, 1), 1), ((2, 1, 3), 1),
+        ((3, 1, 3), 2), ((3, 0, 0), 4), ((3, 1, 7), 0), ((2, 3, 3), 0),
+    )
+
+    def test_needs_ship_read_table(self):
+        for args, expected in self.SHIP_READ:
+            with self.subTest(args=args):
+                self.assertIs(needs_ship_read(*args), expected)
+
+    def test_research_slots_table(self):
+        for args, expected in self.SLOTS:
+            with self.subTest(args=args):
+                self.assertEqual(research_slots(*args), expected)
+
+    def test_policy_rejects_levels_outside_the_table(self):
+        for level in (-1, 4, True, None):
+            with self.subTest(level=level), self.assertRaises(ValueError):
+                needs_ship_read(level, 0)
+            for in_progress in (None, 0):
+                with self.subTest(level=level, in_progress=in_progress), self.assertRaises(ValueError):
+                    research_slots(level, 0, in_progress)
 
 
 class LevelDetectionTests(unittest.TestCase):
@@ -109,6 +148,19 @@ class InProgressTests(unittest.TestCase):
                       research("31", "Researching")]
         self.assertEqual([d["@ResearchDesignId"] for d in researching_designs(self.DESIGNS, researches)], ["10", "31"])
         self.assertEqual(researching_designs(self.DESIGNS, [research("1")]), [])
+
+    def test_only_the_first_record_of_each_design_counts(self):
+        # The daily run's research count before Advanced Engineering was read: level-0 identity depends on it.
+        cases = (
+            ([research("1"), research("1", "Researching")], []),
+            ([research("10", "Researching"), research("10")], ["10"]),
+            ([research("10", "Researching"), research("10", "Researching"), research("31", "Researching")],
+             ["10", "31"]),
+        )
+        for researches, expected in cases:
+            with self.subTest(researches=researches):
+                self.assertEqual([d["@ResearchDesignId"] for d in researching_designs(self.DESIGNS, researches)],
+                                 expected)
 
     def test_constructions_in_progress_adds_upgrading_rooms_and_the_hull_upgrade(self):
         upgrading, normal = {"@RoomId": "1", "@RoomStatus": "Upgrading"}, {"@RoomId": "2", "@RoomStatus": "Normal"}
@@ -156,6 +208,9 @@ ROOM_LIMIT_TEXT = "You cannot build or upgrade more rooms. Please wait for other
 FORBIDDEN = ("UsingCredits", "Rush", "SpeedUp")
 LISTS = ["ListAllResearches", "ListAllResearchDesigns2"]
 SHIP, COLLECT = "GetShipByUserId", "CollectAllResources"
+NOT_ENOUGH_GAS = '<ResearchService><AddResearch errorMessage="Not enough gas"/></ResearchService>'
+REFUSED_AFTER_ONE = ("INFO:root:[SyntheticCaptain] Research start refused after 1 start(s); stopping research for "
+                     "this run.")
 
 
 def add(did):
@@ -178,16 +233,18 @@ class FakeResearchServer:
     """The research, ship and collect endpoints the daily research step uses, over plain Python state.
 
     ``log`` records every request in order ("AddResearch <design id>" for starts); ``shared_cap`` (None: off) refuses
-    a start once rooms, research and the ship upgrade under way reach it, with the live server's text.
+    a start once rooms, research and the ship upgrade under way reach it, with the live server's text; ``replies``
+    (design id -> Reply) answers AddResearch for that design with the given reply and starts nothing.
     """
 
     def __init__(self, designs, researches=(), *, gas=40000, rooms=(), hull="0", shared_cap=None, lab=(),
-                 ship_reply="ok", collect_fails_after=None, surcharge=0):
+                 ship_reply="ok", collect_fails_after=None, surcharge=0, replies=None):
         self.designs = [dict(d) for d in designs]
         self.researches = [dict(r) for r in researches]
         self.gas, self.rooms, self.hull, self.shared_cap = gas, [dict(r) for r in rooms], hull, shared_cap
         self.lab, self.ship_reply, self.collect_fails_after = set(lab), ship_reply, collect_fails_after
         self.surcharge = surcharge  # gas a start costs beyond its design's @GasCost (only a collect shows it)
+        self.replies = dict(replies or {})
         self.log: list[str] = []
         self.collects = 0
 
@@ -233,6 +290,8 @@ class FakeResearchServer:
 
     def _h_AddResearch(self, params):
         did = params.get("researchDesignId")
+        if did in self.replies:
+            return self.replies[did]
         found = next((d for d in self.designs if d["@ResearchDesignId"] == did), None)
         if found is None or any(r["@ResearchDesignId"] == did for r in self.researches):
             return Reply('<ResearchService><AddResearch errorMessage="Research already done"/></ResearchService>')
@@ -363,6 +422,11 @@ class LevelZeroTests(unittest.TestCase):
             "no designs": ([], [], {}),
             "completed course skipped": ([*LINES], [research("1"), research("10")], {}),
             "near-miss name": ([*LINES, design("30", "30", "Advanced Engineering")], [research("30")], {}),
+            "completed then researching record": ([*LINES], [research("1"), research("1", "Researching")], {}),
+            "researching then completed record": ([*LINES], [research("10", "Researching"), research("10")], {}),
+            "collect fails": ([*LINES], [], {"collect_fails_after": 0}),
+            "AddResearch unavailable": ([*LINES], [], {"replies": {"1": Reply("", 503)}}),
+            "AddResearch not enough gas": ([*LINES], [], {"replies": {"1": Reply(NOT_ENOUGH_GAS)}}),
         }
         for name, (designs, researches, kwargs) in scenarios.items():
             with self.subTest(name):
@@ -411,6 +475,21 @@ class AdvancedEngineeringTests(unittest.TestCase):
                                                 add("40")]))
         self.assertEqual(server.researching(), ["1", "10", "20", "40"])
 
+    def test_research_under_way_shares_the_pool_with_rooms_and_the_ship_upgrade(self):
+        # Research under way counts against the shared pool, not only against the research bound.
+        two_rooms = [{"@RoomId": "101", "@RoomStatus": "Upgrading"}, {"@RoomId": "102", "@RoomStatus": "Upgrading"}]
+        server = server_at(LV2, [research("1", "Researching")], rooms=two_rooms, shared_cap=4)  # 3 under way: 1 start
+        result, log, text = run_step(server)
+        self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("10")], ["1", "10"]))
+        self.assertIn("INFO:root:[SyntheticCaptain] Advanced Engineering Lv2: 1 of 4 construction slots free for "
+                      "research (3 under way).", text)
+        server = server_at(LV3, [research("1", "Researching")], rooms=two_rooms[:1], hull="109", shared_cap=5)
+        result, log, text = run_step(server)  # 5 slots, 1 research + 1 room + the ship upgrade: 2 starts
+        self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("10"), COLLECT, add("20")]))
+        self.assertEqual(server.researching(), ["1", "10", "20"])
+        self.assertIn("INFO:root:[SyntheticCaptain] Advanced Engineering Lv3: 2 of 5 construction slots free for "
+                      "research (3 under way).", text)
+
     def test_regression_next_course_of_a_researching_line_is_not_started(self):
         # The defect: with a second slot the next course of the line in progress (Fitness 102) came first.
         server = server_at(LV1, [research("1", "Researching")])
@@ -429,7 +508,17 @@ class AdvancedEngineeringTests(unittest.TestCase):
         result, log, text = run_step(server)
         self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("1"), COLLECT, add("10")]))
         self.assertEqual(server.researching(), ["1"])
-        self.assertIn("construction slots are full", text)
+        self.assertIn(REFUSED_AFTER_ONE, text.splitlines())
+
+    def test_any_refusal_after_a_start_stops_research_without_claiming_the_slots_are_full(self):
+        for name, reply in (("unavailable, empty", Reply("", 503)), ("not enough gas", Reply(NOT_ENOUGH_GAS))):
+            with self.subTest(name):
+                server = server_at(LV3, replies={"10": reply})
+                result, log, text = run_step(server)
+                self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("1"), COLLECT, add("10")]))
+                self.assertEqual(server.researching(), ["1"])
+                self.assertIn(REFUSED_AFTER_ONE, text.splitlines())
+                self.assertNotIn("full", text)
 
     def test_first_attempt_refusal_at_level_two_returns_false(self):
         server = server_at(LV2, shared_cap=0)
@@ -487,9 +576,9 @@ class AdvancedEngineeringTests(unittest.TestCase):
         self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("10")], ["10"]))
 
     def test_a_failed_ship_read_falls_back_to_one_start(self):
-        for reply in ("error", "raise"):
-            with self.subTest(reply):
-                server = server_at(LV3, ship_reply=reply)
+        for level, reply in ((LV1, "error"), (LV1, "raise"), (LV3, "error"), (LV3, "raise")):
+            with self.subTest(level=len(level), reply=reply):  # 2 (Lv1) or 4 (Lv3) starts had the ship been read
+                server = server_at(level, ship_reply=reply)
                 result, log, text = run_step(server)
                 self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("1")], ["1"]))
                 self.assertIn("ship not read", text)
@@ -498,9 +587,13 @@ class AdvancedEngineeringTests(unittest.TestCase):
         self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT], ["10"]))
 
     def test_no_ship_read_when_research_already_fills_its_slots(self):
-        server = server_at(LV1, [research("1", "Researching"), research("10", "Researching")])
-        result, log, _ = run_step(server)
-        self.assertEqual((result, log), (True, [*LISTS, COLLECT]))
+        cases = ((LV1, ["1", "10"]), (LV2, ["1", "10", "20"]), (LV3, ["1", "10", "20", "40"]))
+        for level, running in cases:
+            with self.subTest(level=len(level)):
+                server = server_at(level, [research(did, "Researching") for did in running], rooms=NOT_UPGRADING)
+                result, log, text = run_step(server)
+                self.assertEqual((result, log, server.researching()), (True, [*LISTS, COLLECT], running))
+                self.assertNotIn("Advanced Engineering Lv", text)
 
     def test_regression_no_ship_read_when_no_line_offers_a_course(self):
         every_line_done = [research(d["@ResearchDesignId"]) for d in LINES]

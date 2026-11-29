@@ -29,8 +29,9 @@ from .construction import (
     advanced_engineering_level,
     construction_capacity,
     constructions_in_progress,
+    needs_ship_read,
     research_candidates,
-    research_free_slots,
+    research_slots,
     researching_designs,
 )
 
@@ -2015,10 +2016,11 @@ class Client(object):
         after this step; rooms and a ship upgrade already under way may hold it). At level 0 the ship is not read: one
         start when no research runs, none otherwise. From level 1 one ship read counts the upgrading rooms and the
         ship upgrade, unless research alone fills the slots or no line offers a course; when it fails, the level-0
-        rule applies. A line with a course in progress
-        is skipped. Every start keeps the strict gas < gasTotal rule (RS1, pinned) with the gas already spent this step
-        deducted; resources are collected between starts only, never after the last. A refusal after a start means
-        the slots are full (True); a refusal of the first attempt returns False. Never spends starbux.
+        rule applies. A line with a course in progress is skipped. Every start keeps the strict gas < gasTotal rule
+        (RS1, pinned) with the gas already spent this step deducted; resources are collected between starts only,
+        never after the last. A refusal after a start stops research for this run and returns True (the reply may be
+        the full pool, too little gas or a failed request); a refusal of the first attempt returns False. Never spends
+        starbux.
         """
         self.listAllResearches()
         self.listAllResearchDesigns2()
@@ -2056,8 +2058,8 @@ class Client(object):
                 elif res == "LAB_UPGRADE_REQUIRED":
                     continue
                 elif started:
-                    logging.info(f"[{self.info['@Name']}] The construction slots are full: {started} research "
-                                 "started this run.")
+                    logging.info(f"[{self.info['@Name']}] Research start refused after {started} start(s); stopping "
+                                 "research for this run.")
                     break
                 else:
                     return False
@@ -2067,18 +2069,16 @@ class Client(object):
             return False
 
     def _freeResearchSlots(self, research_designs, researches, researching):
-        """Research starts allowed now (``sdk.construction.research_free_slots``); reads the ship only from level 1."""
+        """Research starts allowed now. The policy is ``sdk.construction``'s; this only reads the ship when it asks."""
         level = advanced_engineering_level(research_designs, researches)
-        capacity = construction_capacity(level)
-        upper = research_free_slots(capacity, researching, researching)
-        if level == 0 or upper == 0:
-            return upper
+        if not needs_ship_read(level, researching):
+            return research_slots(level, researching, researching)
         in_progress = self._constructionsInProgress(researching)
-        if in_progress is None:
-            return research_free_slots(construction_capacity(0), researching, researching)
-        free = research_free_slots(capacity, in_progress, researching)
-        logging.info(f"[{self.info['@Name']}] Advanced Engineering Lv{level}: {free} of {capacity} construction slots "
-                     f"free for research ({in_progress} under way).")
+        free = research_slots(level, researching, in_progress)
+        if in_progress is not None:
+            logging.info(f"[{self.info['@Name']}] Advanced Engineering Lv{level}: {free} of "
+                         f"{construction_capacity(level)} construction slots free for research ({in_progress} under "
+                         "way).")
         return free
 
     def _constructionsInProgress(self, researching):

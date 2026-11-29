@@ -41,7 +41,7 @@ The owner confirmed these facts on 2026-11-29:
 - **Level 0** reads no ship. The rule is then one start when no research runs and none otherwise, so the requests are exactly those of the daily run before this change.
 - **Ship read failure.** When the ship read fails at level 1 or above, the level-0 rule applies and a warning is logged. The ship is not read when research alone already fills its slots, nor when no research line offers a course.
 - **Starts.** Each research line offers one design, its first without a research record, and a line with a course in progress offers none. Every start keeps the strict `gas < gasTotal` rule (RS1), with the gas already spent this step deducted. Resources are collected between starts only, never after the last. Starbux are never spent.
-- **Refusal.** A refusal after at least one start means the slots are full: the step stops and succeeds. A refusal of the first attempt fails the step, as before. A lab-upgrade refusal uses no slot.
+- **Refusal.** Any refusal after at least one start (a full pool, too little gas or a failed request) stops research for the run and the step succeeds; the log reads "Research start refused after N start(s); stopping research for this run." and does not claim the slots are full. A refusal of the first attempt fails the step, as before. A lab-upgrade refusal uses no slot.
 
 Known follow-up: at level 0 the rooms and the ship upgrade are not counted. With both slots busy, the first start is refused and the step returns False, as it did before.
 
