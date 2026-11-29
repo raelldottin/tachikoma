@@ -2598,6 +2598,22 @@ class QaEvalTests(unittest.TestCase):
         mutation.validate_run("scripts/training_benchmark.py", ("tests.test_training_benchmark",),
                               Path(bench.ROOT), config.copy)
 
+    def test_qa_test_modules_match_the_mutation_gate_for_the_qa_targets(self):
+        # Regression: QA_TEST_MODULES omitted tests.test_crew_plan, which the blocking mutation gate maps to the
+        # planner and the strategy, so the qa-eval tests channel ran a weaker suite than the gate and detection fell
+        # to 0.536 against the 0.9 floor. The tests channel must run exactly the gate's suites for the QA targets,
+        # plus this module (the benchmark's own planner and strategy contracts), and never the policy pins.
+        path = os.path.join(bench.ROOT, "automation", "mutation", "config.json")
+        if not os.path.exists(path):  # a mutant workspace copies only the config's copy paths, not the config
+            self.skipTest("no automation/mutation/config.json in this tree (mutation workspace)")
+        config = mutation.load_config(path)
+        gated = {target.path: target.tests for target in config.targets}
+        self.assertLessEqual(set(bench.QA_TARGETS), set(gated))
+        expected = {module for rel in bench.QA_TARGETS for module in gated[rel]} | {"tests.test_training_benchmark"}
+        self.assertEqual(set(bench.QA_TEST_MODULES), expected)
+        self.assertEqual(len(bench.QA_TEST_MODULES), len(expected))  # no module listed twice
+        self.assertNotIn("tests.test_training_benchmark_policy", bench.QA_TEST_MODULES)
+
 
 # -- planner and strategy contracts found by --qa-eval -----------------------------------------------------------
 

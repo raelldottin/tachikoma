@@ -2278,7 +2278,14 @@ def render_markdown(report: Mapping, verdict: GateResult | None) -> str:
 # -- qa-eval: does the benchmark catch mutants of the planner and strategy? --------------------------------------
 
 QA_TARGETS = ("sdk/training/planner.py", "sdk/training/strategy.py")
-QA_TEST_MODULES = ("tests.test_training_planner", "tests.test_training_parse", "tests.test_training_benchmark")
+# The blocking mutation gate's suites for QA_TARGETS (automation/mutation/config.json) plus the benchmark's own tests;
+# tests/test_training_benchmark.py fails when the two drift apart. Never the policy pins (test_training_benchmark_policy).
+QA_TEST_MODULES = (
+    "tests.test_training_planner",
+    "tests.test_training_parse",
+    "tests.test_crew_plan",
+    "tests.test_training_benchmark",
+)
 QA_COPY_PATHS = (
     "sdk",
     "tests",
