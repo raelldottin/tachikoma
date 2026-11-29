@@ -2947,7 +2947,7 @@
     {
       "slice_id": "training-qa-eval-alignment",
       "title": "Restore the legacy crew-training qa-eval above its 0.9 detection floor",
-      "status": "queued",
+      "status": "done",
       "priority": 500,
       "domain": "crew-training",
       "allowed_paths": [
