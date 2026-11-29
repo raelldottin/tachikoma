@@ -193,6 +193,13 @@ class InProgressTests(unittest.TestCase):
             with self.subTest(ship=ship, researching=researching):
                 self.assertEqual(constructions_in_progress(ship, researching), expected)
 
+    def test_only_an_upgrading_room_holds_a_slot(self):
+        # The spec counts @RoomStatus == "Upgrading" only: any other status, a blank one or none holds no slot.
+        rooms = [{"@RoomId": "1", "@RoomStatus": "Normal"}, {"@RoomId": "2", "@RoomStatus": "Damaged"},
+                 {"@RoomId": "3", "@RoomStatus": ""}, {"@RoomId": "4"}, {"@RoomId": "5", "@RoomStatus": "upgrading"},
+                 {"@RoomId": "6", "@RoomStatus": "Upgrading"}]
+        self.assertEqual(constructions_in_progress({"Rooms": {"Room": rooms}, "@UpgradeShipDesignId": "0"}, 0), 1)
+
     def test_constructions_in_progress_refuses_a_missing_ship(self):
         with self.assertRaises(TypeError):
             constructions_in_progress(None, 0)
@@ -288,10 +295,14 @@ class FakeResearchServer:
                      "</ListAllResearchDesigns></ResearchService>")
 
     def _h_GetShipByUserId(self, params):
-        if self.ship_reply == "raise":
-            raise ConnectionError("synthetic ship read failure")
+        if self.ship_reply == "raise":  # a transport error whose text carries the request URL, as requests' do
+            raise ConnectionError(f"synthetic ship read failure: GetShipByUserId?accessToken={params['accessToken']}")
         if self.ship_reply == "error":
             return Reply('<ShipService><GetShipByUserId errorMessage="Ship not found"/></ShipService>')
+        if self.ship_reply == "unavailable":
+            return Reply("", 503)
+        if self.ship_reply == "malformed":  # not XML: the parser raises, which is no transport error
+            return Reply("<ShipService><GetShipByUserId><Ship")
         rooms = "".join(f"<Room {attrs(r)}/>" for r in self.rooms)
         return Reply(f'<ShipService><GetShipByUserId><Ship ShipId="1" UpgradeShipDesignId="{self.hull}">'
                      f"<Rooms>{rooms}</Rooms></Ship></GetShipByUserId></ShipService>")
@@ -434,6 +445,9 @@ class LevelZeroTests(unittest.TestCase):
             "gas equals cost": ([design("1", "1", "Fitness 101", "3000")], [], {"gas": 3000}),
             "starbux only": ([design("1", "1", "Fitness 101", "0", "500"), *LINES[2:]], [], {}),
             "bad gas cost": ([design("1", "1", "Fitness 101", "lots"), *LINES[2:]], [], {}),
+            "no gas cost": ([{k: v for k, v in LINES[0].items() if k != "@GasCost"}, *LINES[2:]], [], {}),
+            "one gas": ([design("1", "1", "Fitness 101", "1"), *LINES[2:]], [], {}),
+            "one gas more than the cost": ([design("1", "1", "Fitness 101", "2999")], [], {"gas": 3000}),
             "no designs": ([], [], {}),
             "completed course skipped": ([*LINES], [research("1"), research("10")], {}),
             "near-miss name": ([*LINES, design("30", "30", "Advanced Engineering")], [research("30")], {}),
@@ -566,6 +580,16 @@ class AdvancedEngineeringTests(unittest.TestCase):
         server = FakeResearchServer(designs[1:], LV1, gas=3000)
         result, log, _ = run_step(server)
         self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT], []))
+        server = FakeResearchServer(designs[1:], LV1, gas=3001)  # one gas more than the cost starts
+        result, log, _ = run_step(server)
+        self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("10")], ["10"]))
+
+    def test_one_gas_courses_start_before_and_after_a_collect(self):
+        designs = [design("1", "1", "Fitness 101", "1"), design("10", "10", "Education 101", "1"), AE_DESIGNS[0]]
+        server = FakeResearchServer(designs, LV1, gas=3)  # the collect after the first start shows 2
+        result, log, _ = run_step(server)
+        self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("1"), COLLECT, add("10")]))
+        self.assertEqual(server.researching(), ["1", "10"])
 
     def test_the_collect_between_starts_decides_with_the_strict_rule(self):
         designs = [design("1", "1", "Fitness 101", "2000"), design("10", "10", "Education 101", "2000"), AE_DESIGNS[0]]
@@ -575,6 +599,18 @@ class AdvancedEngineeringTests(unittest.TestCase):
                 result, log, _ = run_step(server)
                 self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("1"), COLLECT]))
                 self.assertEqual(server.researching(), ["1"])
+        server = FakeResearchServer(designs, LV1, gas=5000, surcharge=999)  # the collect shows 2001: design 10 starts
+        result, log, _ = run_step(server)
+        self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("1"), COLLECT, add("10")]))
+        self.assertEqual(server.researching(), ["1", "10"])
+
+    def test_an_unexpected_error_returns_false_and_logs_its_traceback(self):
+        designs = [design("1", "1", "Fitness 101", "lots"), design("10", "10", "Education 101"), AE_DESIGNS[0]]
+        server = FakeResearchServer(designs, LV1)
+        result, log, text = run_step(server)
+        self.assertEqual((result, log, server.researching()), (False, [*LISTS, SHIP, COLLECT], []))
+        self.assertIn("ERROR:root:Unable to upgrade research.\nTraceback (most recent call last):", text)
+        self.assertIn("ValueError: invalid literal for int() with base 10: 'lots'", text)
 
     def test_a_failed_collect_keeps_the_gas_already_spent(self):
         designs = [design("1", "1", "Fitness 101", "2000"), design("10", "10", "Education 101", "2000"),
@@ -591,15 +627,42 @@ class AdvancedEngineeringTests(unittest.TestCase):
         self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("10")], ["10"]))
 
     def test_a_failed_ship_read_falls_back_to_one_start(self):
-        for level, reply in ((LV1, "error"), (LV1, "raise"), (LV3, "error"), (LV3, "raise")):
-            with self.subTest(level=len(level), reply=reply):  # 2 (Lv1) or 4 (Lv3) starts had the ship been read
-                server = server_at(level, ship_reply=reply)
-                result, log, text = run_step(server)
-                self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("1")], ["1"]))
-                self.assertIn("ship not read", text)
+        for level in (LV1, LV3):
+            for reply in ("error", "raise", "unavailable", "malformed"):
+                with self.subTest(level=len(level), reply=reply):  # 2 (Lv1) or 4 (Lv3) starts had the ship been read
+                    server = server_at(level, ship_reply=reply)
+                    result, log, text = run_step(server)
+                    self.assertEqual((result, log, server.researching()),
+                                     (True, [*LISTS, SHIP, COLLECT, add("1")], ["1"]))
+                    self.assertIn("ship not read", text)
+                    # No slot count is claimed for a ship that was not read, and the failure never logs the token.
+                    self.assertNotIn("construction slots free", text)
+                    self.assertNotIn(SYNTHETIC_ACCESS_TOKEN, text)
+                    if reply == "raise":
+                        self.assertIn("ship not read: synthetic ship read failure: GetShipByUserId?accessToken="
+                                      "***REDACTED***; at most one research starts.", text)
         server = server_at(LV3, [research("10", "Researching")], ship_reply="error")
         result, log, _ = run_step(server)
         self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT], ["10"]))
+
+    def test_an_unavailable_ship_read_never_counts_an_earlier_read(self):
+        # An earlier step's ship read (nothing under way) stays on the client; a failed read must not reuse it.
+        server = server_at(LV3, rooms=NOT_UPGRADING)
+        client = bound_client(server)
+        self.assertTrue(client.getShipByUserId())
+        server.ship_reply, server.log[:] = "unavailable", []
+        with self.assertLogs(level="INFO") as logs:
+            result = client.upgradeResearches()
+        self.assertEqual((result, server.log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("1")], ["1"]))
+        self.assertIn("ship not read", "\n".join(logs.output))
+
+    def test_lab_refusal_after_a_start_moves_on_to_the_next_line(self):
+        server = server_at(LV2, lab={"10"})  # 4 slots, nothing under way: 3 starts, the lab-bound line skipped
+        result, log, text = run_step(server)
+        self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("1"), COLLECT, add("10"), add("20"),
+                                                COLLECT, add("40")]))
+        self.assertEqual(server.researching(), ["1", "20", "40"])
+        self.assertNotIn("Research start refused", text)
 
     def test_no_ship_read_when_research_already_fills_its_slots(self):
         cases = ((LV1, ["1", "10"]), (LV2, ["1", "10", "20"]), (LV3, ["1", "10", "20", "40"]))
@@ -609,6 +672,9 @@ class AdvancedEngineeringTests(unittest.TestCase):
                 result, log, text = run_step(server)
                 self.assertEqual((result, log, server.researching()), (True, [*LISTS, COLLECT], running))
                 self.assertNotIn("Advanced Engineering Lv", text)
+                names = [d["@ResearchName"] for did in running for d in LINES if d["@ResearchDesignId"] == did]
+                self.assertEqual([line for line in text.splitlines() if "currently being researched" in line],
+                                 [f"INFO:root:[SyntheticCaptain] {name} is currently being researched." for name in names])
 
     def test_regression_no_ship_read_when_no_line_offers_a_course(self):
         every_line_done = [research(d["@ResearchDesignId"]) for d in LINES]
