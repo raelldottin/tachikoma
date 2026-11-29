@@ -24,7 +24,6 @@ from sdk.construction import (
     constructions_in_progress,
     research_candidates,
     research_free_slots,
-    research_in_progress,
     researching_designs,
 )
 from sdk.device import Device
@@ -105,12 +104,11 @@ class LevelDetectionTests(unittest.TestCase):
 class InProgressTests(unittest.TestCase):
     DESIGNS = [design("1", "1", "Fitness 101"), design("10", "10", "Education 101"), *AE_DESIGNS]
 
-    def test_research_in_progress_counts_researching_records_of_known_designs_only(self):
+    def test_researching_designs_are_the_researching_records_of_known_designs_only(self):
         researches = [research("1"), research("10", "Researching"), research("99", "Researching"),
                       research("31", "Researching")]
-        self.assertEqual(research_in_progress(self.DESIGNS, researches), 2)
         self.assertEqual([d["@ResearchDesignId"] for d in researching_designs(self.DESIGNS, researches)], ["10", "31"])
-        self.assertEqual(research_in_progress(self.DESIGNS, [research("1")]), 0)
+        self.assertEqual(researching_designs(self.DESIGNS, [research("1")]), [])
 
     def test_constructions_in_progress_adds_upgrading_rooms_and_the_hull_upgrade(self):
         upgrading, normal = {"@RoomId": "1", "@RoomStatus": "Upgrading"}, {"@RoomId": "2", "@RoomStatus": "Normal"}
@@ -121,6 +119,8 @@ class InProgressTests(unittest.TestCase):
             ({"@UpgradeShipDesignId": ""}, 2, 2),
             ({"Rooms": {"Room": [upgrading, "x"]}, "@UpgradeShipDesignId": None}, 0, 1),
             ({"Rooms": {}, "@UpgradeShipDesignId": "109"}, 0, 1),
+            # regression: the same hull rule as Client._tryUpgradeShip (no stripping), so the two never disagree
+            ({"@UpgradeShipDesignId": " 0"}, 0, 1),
         )
         for ship, researching, expected in cases:
             with self.subTest(ship=ship, researching=researching):
@@ -501,6 +501,13 @@ class AdvancedEngineeringTests(unittest.TestCase):
         server = server_at(LV1, [research("1", "Researching"), research("10", "Researching")])
         result, log, _ = run_step(server)
         self.assertEqual((result, log), (True, [*LISTS, COLLECT]))
+
+    def test_regression_no_ship_read_when_no_line_offers_a_course(self):
+        every_line_done = [research(d["@ResearchDesignId"]) for d in LINES]
+        server = server_at(LV3, every_line_done, rooms=NOT_UPGRADING)
+        result, log, text = run_step(server)
+        self.assertEqual((result, log, server.researching()), (True, [*LISTS, COLLECT], []))
+        self.assertNotIn("construction slots free", text)
 
     def test_never_calls_a_paid_or_speed_up_endpoint(self):
         servers = [server_at(level) for level in ([], LV1, LV2, LV3)]

@@ -2011,9 +2011,11 @@ class Client(object):
         """Start research in the construction slots left free, one course per research line (sdk/construction.py).
 
         Owner, 2026-11-29: 2 slots plus one per completed Advanced Engineering course, shared with room upgrades and
-        the ship upgrade. One slot is always left for the room and ship work run.py starts after this step. At level 0
-        the ship is not read: one start when no research runs, none otherwise. From level 1 one ship read counts the
-        upgrading rooms and the ship upgrade; when it fails, the level-0 rule applies. A line with a course in progress
+        the ship upgrade. Research never holds the last slot, which stays for room or ship work (run.py starts room work
+        after this step; rooms and a ship upgrade already under way may hold it). At level 0 the ship is not read: one
+        start when no research runs, none otherwise. From level 1 one ship read counts the upgrading rooms and the
+        ship upgrade, unless research alone fills the slots or no line offers a course; when it fails, the level-0
+        rule applies. A line with a course in progress
         is skipped. Every start keeps the strict gas < gasTotal rule (RS1, pinned) with the gas already spent this step
         deducted; resources are collected between starts only, never after the last. A refusal after a start means
         the slots are full (True); a refusal of the first attempt returns False. Never spends starbux.
@@ -2030,8 +2032,9 @@ class Client(object):
                 logging.info(
                     f"[{self.info['@Name']}] {''.join(design.get('@ResearchName', ''))} is currently being researched."
                 )
-            free = self._freeResearchSlots(all_research_designs, all_researches, len(researching))
             candidates = research_candidates(all_research_designs, all_researches)
+            # No ship read when no line offers a course: free slots could not change the outcome.
+            free = self._freeResearchSlots(all_research_designs, all_researches, len(researching)) if candidates else 0
             self.collectAllResources()
             started, spent, collected = 0, 0, True
             for design in candidates:

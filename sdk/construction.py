@@ -22,7 +22,7 @@ ADVANCED_ENGINEERING_COURSES = {
 }
 # Construction slots by Advanced Engineering level (the index): 2 + level. Owner, 2026-11-29.
 CONSTRUCTION_SLOTS = (2, 3, 4, 5)
-# @UpgradeShipDesignId values that mean no ship upgrade is under way.
+# @UpgradeShipDesignId values that mean no ship upgrade is under way (the rule Client._tryUpgradeShip applies).
 NO_HULL_UPGRADE = (None, "", "0")
 RESEARCHING = "Researching"
 COMPLETED = "Completed"
@@ -90,11 +90,6 @@ def researching_designs(research_designs: Any, researches: Any) -> list[Mapping]
     return found
 
 
-def research_in_progress(research_designs: Any, researches: Any) -> int:
-    """How many research are in progress (``researching_designs``)."""
-    return len(researching_designs(research_designs, researches))
-
-
 def constructions_in_progress(ship: Mapping, researching: int) -> int:
     """Constructions using a slot: ``researching`` plus the ship's upgrading rooms plus its ship upgrade, if any."""
     if not isinstance(ship, Mapping):
@@ -102,16 +97,15 @@ def constructions_in_progress(ship: Mapping, researching: int) -> int:
     rooms = ship.get("Rooms")
     upgrading = sum(room.get("@RoomStatus") == UPGRADING
                     for room in _mappings(rooms.get("Room") if isinstance(rooms, Mapping) else None))
-    hull = ship.get("@UpgradeShipDesignId")
-    hull = hull.strip() if isinstance(hull, str) else None
-    return researching + upgrading + (hull not in NO_HULL_UPGRADE)
+    return researching + upgrading + (ship.get("@UpgradeShipDesignId") not in NO_HULL_UPGRADE)
 
 
 def research_free_slots(capacity: int, in_progress_total: int, researching: int) -> int:
     """Research starts the pool allows now.
 
-    The shared pool's free slots, but never more than ``capacity - 1`` research in all: one slot is left for room or
-    ship work, which the daily run starts after research. At level 0 with no ship read (``in_progress_total`` equal to
+    The shared pool's free slots, but never more than ``capacity - 1`` research in all: research never holds the last
+    slot, which stays for room or ship work (the daily run starts room work after research). Rooms and the ship
+    upgrade already under way count against the pool, so they may hold that slot and leave none free. At level 0 with no ship read (``in_progress_total`` equal to
     ``researching``) this is one start when no research is running and none otherwise.
     """
     return max(0, min(capacity - in_progress_total, (capacity - 1) - researching))

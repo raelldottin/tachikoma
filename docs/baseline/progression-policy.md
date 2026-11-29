@@ -37,9 +37,9 @@ The owner confirmed these facts on 2026-11-29:
 
 - **Level.** The level is the highest course whose research record is `Completed` and whose design's `@ResearchName` matches one of the three names exactly. There is no alias: "Advanced Engineering", "Advanced Engineering Lv4" or a different case reads as not completed.
 - **Counting.** Research in progress counts the `Researching` records of known designs. From level 1, one `GetShipByUserId` read adds each room whose `@RoomStatus` is `Upgrading`, plus 1 when `@UpgradeShipDesignId` names a hull (not empty and not `"0"`).
-- **Rule.** Research starts allowed = `max(0, min(capacity - in progress, (capacity - 1) - research in progress))`. One slot is always held back for room or ship work, because `run.py` runs `upgradeRooms` after `upgradeResearches`.
+- **Rule.** Research starts allowed = `max(0, min(capacity - in progress, (capacity - 1) - research in progress))`. Research never holds the last slot, which stays for room or ship work, because `run.py` runs `upgradeRooms` after `upgradeResearches`. Rooms and a ship upgrade already under way count against the pool, so they may hold that slot themselves, and then `upgradeRooms` meets a full pool.
 - **Level 0** reads no ship. The rule is then one start when no research runs and none otherwise, so the requests are exactly those of the daily run before this change.
-- **Ship read failure.** When the ship read fails at level 1 or above, the level-0 rule applies and a warning is logged. The ship is not read when research alone already fills its slots.
+- **Ship read failure.** When the ship read fails at level 1 or above, the level-0 rule applies and a warning is logged. The ship is not read when research alone already fills its slots, nor when no research line offers a course.
 - **Starts.** Each research line offers one design, its first without a research record, and a line with a course in progress offers none. Every start keeps the strict `gas < gasTotal` rule (RS1), with the gas already spent this step deducted. Resources are collected between starts only, never after the last. Starbux are never spent.
 - **Refusal.** A refusal after at least one start means the slots are full: the step stops and succeeds. A refusal of the first attempt fails the step, as before. A lab-upgrade refusal uses no slot.
 
