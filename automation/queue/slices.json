@@ -1994,7 +1994,7 @@
     {
       "slice_id": "b0-dependency-lock",
       "title": "Declare runtime and CI dependencies once and lock them with hashes",
-      "status": "queued",
+      "status": "done",
       "priority": 353,
       "domain": "build",
       "allowed_paths": [
