@@ -7,7 +7,8 @@ The workflow details live in [.github/workflows/README.md](../.github/workflows/
 
 ## Versioning
 
-- **The tag is the version.** `pyproject.toml` holds only Ruff settings, and no module declares a `__version__`. `uv.lock` lists no packages.
+- **The tag is the version.** No module declares a `__version__`, and the `[project]` table in `pyproject.toml` carries the placeholder version `0.0.0`, never the release version.
+- **Dependency locks.** `pyproject.toml` declares the 7 runtime pins of `requirements.txt` and a `ci` dependency group (ruff and PyYAML). `uv.lock` resolves them with hashes, and `requirements_lock.txt` is its hash-pinned export of the runtime and `ci` packages. After changing a pin, run `uv lock`, then `uv export --frozen --group ci --no-emit-project --no-annotate --no-header --format requirements-txt -o requirements_lock.txt`. `uv lock --check` (run by hand; no workflow runs it) and `tests/test_dependency_locks.py` fail when the files disagree. `uv sync --frozen --group ci` installs the runtime and `ci` packages from `uv.lock`; plain `uv sync --frozen` installs only the runtime packages and removes everything else from `.venv`, including ruff, which `make lint` needs. `requirements.txt` and `.github/requirements-ci.txt` are unchanged and are still what the workflows install.
 - **Format.** `X.Y.Z` or `vX.Y.Z`, with no leading zeros. `scripts/ci.py` rejects anything else before packaging. Existing tags use bare numbers (`1.1.0` to `1.1.8`), so keep that form.
 - **Latest release.** `1.1.8`, tagged on `6442298` (#85) and published on 2026-10-19. The roadmap work merged after #91 is not in any release yet.
 - **Bump rules are not defined.** The repository has no policy for when to raise the major, minor or patch number. The maintainer chooses the next version.
@@ -83,7 +84,7 @@ It does not contain tests, docs, `automation/`, `scripts/`, logs, captures or de
 - an allowed `sdk/` data file has a path that looks private: a hidden file or directory, or a path word such as `secret`, `password`, `token`, `credential`, `cookie`, `session`, `auth`, `capture`, `device`, `profile`, `dump`, `har`, `pcap`, `log` or `env` (the full list is `RELEASE_PRIVATE_WORDS` in `scripts/ci.py`);
 - an `sdk/` `.json` file is not valid UTF-8 JSON.
 
-A test in `tests/test_ci.py` checks every tracked file against these rules and parses every selected `sdk/` `.json` file, so a tracked file that would block a release fails CI first. To ship a new kind of package data, add its extension to `RELEASE_SDK_DATA_SUFFIXES` with a test. Dependencies are not bundled; install them from `requirements.txt`.
+A test in `tests/test_ci.py` checks every tracked file against these rules and parses every selected `sdk/` `.json` file, so a tracked file that would block a release fails CI first. To ship a new kind of package data, add its extension to `RELEASE_SDK_DATA_SUFFIXES` with a test. Dependencies are not bundled; install them from `requirements.txt`. `pyproject.toml`, `uv.lock` and `requirements_lock.txt` are not in the archive.
 
 ## What is manual or undefined
 
