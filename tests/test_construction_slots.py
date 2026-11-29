@@ -469,14 +469,20 @@ class LevelZeroTests(unittest.TestCase):
             "researching then completed record": ([*LINES], [research("10", "Researching"), research("10")], {},
                                                   (True, [])),
             "collect fails": ([*LINES], [], {"collect_fails_after": 0}, (True, [])),
+            # The run's earlier collects left a gas total: a failed collect keeps it and research still starts.
+            "collect fails after an earlier total": ([*LINES], [], {"collect_fails_after": 0, "earlier_gas": "40000"},
+                                                     (True, [add("1")])),
             "AddResearch unavailable": ([*LINES], [], {"replies": {"1": Reply("", 503)}}, (False, [add("1")])),
             "AddResearch not enough gas": ([*LINES], [], {"replies": {"1": Reply(NOT_ENOUGH_GAS)}},
                                            (False, [add("1")])),
         }
         for name, (designs, researches, kwargs, (result, requests)) in scenarios.items():
             with self.subTest(name):
-                legacy, current = (FakeResearchServer(designs, researches, **kwargs) for _ in range(2))
+                options = {key: value for key, value in kwargs.items() if key != "earlier_gas"}
+                legacy, current = (FakeResearchServer(designs, researches, **options) for _ in range(2))
                 old_client, new_client = bound_client(legacy), bound_client(current)
+                if "earlier_gas" in kwargs:
+                    old_client.gasTotal = new_client.gasTotal = kwargs["earlier_gas"]
                 with self.assertLogs(level="DEBUG") as old_logs:
                     logging.debug("start")
                     old_result = legacy_upgrade_researches(old_client)
