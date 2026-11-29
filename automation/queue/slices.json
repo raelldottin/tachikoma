@@ -2968,6 +2968,38 @@
       ],
       "max_files_changed": 6,
       "notes": "Fixes the gap reported in #310 (docs/baseline/training-benchmark.md, SPEC-14 workflow evaluation results). On origin/main, `scripts/training_benchmark.py --qa-eval --jobs 12` exits 1: gated detection 0.536 against qa_eval.min_detection_rate 0.9; sdk/training/planner.py scores 0.385 (537 mutants: 207 caught by tests, 158 by the benchmark, 330 drift-only) and sdk/training/strategy.py 0.832. The 2026-11-26 run passed at 1.000 over 415 mutants, before #304 grew the planner. Likely cause: QA_TEST_MODULES still lists only tests.test_training_planner, tests.test_training_parse and tests.test_training_benchmark, while the blocking mutation gate (automation/mutation/config.json) also maps tests.test_crew_plan to planner.py and strategy.py and scores both at 100%. Confirm the cause first with a measured run. Then align QA_TEST_MODULES with the mutation config's test mapping for QA_TARGETS, and add a regression test in tests/test_training_benchmark.py that fails when the two lists diverge again. Kill any remaining neither or drift-only survivors with behaviour tests in tests/test_training_planner.py or tests/test_crew_plan.py; record a mutant in baseline.json qa_eval.equivalent only when it is provably equivalent, with its reason. Do not lower min_detection_rate, count drift as detected, make tests/test_training_benchmark_policy.py a channel, or change production code under sdk/. Keep make training-benchmark and the blocking mutation gate green. Publish the fresh qa-eval run (revision, command, rates and per-target table) in the qa-eval results section of docs/baseline/training-benchmark.md. If reaching 0.9 needs a production change or a file outside these paths, stop and report the evidence."
+    },
+    {
+      "slice_id": "advanced-engineering-construction-slots",
+      "title": "Plan and fill the concurrent construction slots that Advanced Engineering Lv1-Lv3 unlock",
+      "status": "queued",
+      "priority": 510,
+      "domain": "progression-policy",
+      "allowed_paths": [
+        "sdk/construction.py",
+        "sdk/client.py",
+        "sdk/policy/progression.py",
+        "tests/test_construction_slots.py",
+        "tests/test_progression_policy.py",
+        "tests/fakes/pss_server.py",
+        "tests/fakes/state.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/test_runtime_guards.py",
+        "docs/baseline/progression-policy.md",
+        "docs/baseline/known-limitations.md",
+        "README.template",
+        "README.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [],
+      "max_files_changed": 13,
+      "notes": "Owner, 2026-11-29: the research courses \"Advanced Engineering Lv1\", \"Lv2\" and \"Lv3\" each allow an additional concurrent room, research or ship upgrade. Today nothing models this. (a) The legacy daily path Client.upgradeResearches (sdk/client.py ~L2003) starts nothing while any research is Researching and breaks after one start, so extra slots go unused. (b) Client.upgradeRooms already discovers the room limit from the server's 'You cannot build or upgrade more rooms' reply, and stays as it is. (c) The fleet planner (sdk/policy/progression.py step 1, research one per line, plus room and hull upgrades) has no overall cap: the server refuses the excess, the outcome is unknown and the scheduler stops (docs/baseline/known-limitations.md 'No construction cap in planning'). Work: (1) sdk/construction.py, pure, no I/O: advanced_engineering_level(research designs, research states) finds the completed courses by exact @ResearchName match ('Advanced Engineering Lv1'..'Lv3'; a missing or unparseable course counts as not completed); construction_capacity(level) from ONE data table; in_flight(snapshot-like counts: research Researching, rooms Upgrading, hull upgrade under way); free_slots = max(0, capacity - in_flight). Capacity rule, owner facts still unconfirmed: base slots with no Advanced Engineering, slots per level, and whether rooms, research and hull share one pool. Use the conservative rule base 1 + level, one shared pool, so the planner can only under-plan, never over-plan; mark the table as awaiting owner confirmation in the docstring and in docs/baseline/progression-policy.md. (2) Fleet planner: admit at most free_slots construction actions (add_research, room upgrades, upgrade_ship) per plan, in the existing priority order; every action past the cap gets a Rejection with reason 'construction slots full (<in_flight>/<capacity>)'. Missing research section or designs -> capacity unknown -> fall back to the conservative base, never unlimited. Update known-limitations.md. (3) Legacy Client.upgradeResearches: start research while slots allow instead of stopping after one, still one design per research line, still the strict gas < gasTotal rule (RS1), still never starbux. Discovery-based like upgradeRooms: stop at the first refused addResearch after a successful start and treat it as the cap (not a run failure); keep today's return values otherwise. Collect resources between starts as upgradeRooms does. Do not change room or ship upgrade logic. (4) Tests (TDD, observe each fail first): table-driven construction tests (levels 0-3, missing courses, name near-misses such as 'Advanced Engineering' without Lv or 'Advanced Engineering Lv4', in-flight above capacity -> 0); planner tests at levels 0-3 with mixed in-flight work; the offline e2e (tests/fakes) gains an account with Advanced Engineering Lv2 and enforces a server-side cap in the fake so overrun shows as a refusal; update the characterization that pins 'upgradeResearches stops after its first start' to the new behaviour, with the reason in the test. Regression test for the corrected defect (research never filled extra slots). Prohibitions: no starbux spend, no ...UsingCredits endpoints, no live calls or real credentials (all network mocked), no change to research ordering or to which research is chosen (no prioritising Advanced Engineering itself: that is a strategy change for the owner), no simulator changes. README.template before README.md if daily-run behaviour is described there. Full gate plus tests.test_daily_run_offline_e2e must pass. Stop and report if the work needs a file outside allowed_paths, a snapshot or catalog change, or if offline data contradicts the owner's statement."
     }
   ]
 }
