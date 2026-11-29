@@ -1236,6 +1236,12 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
         room = [e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"]
         self.assertEqual([(e.params.get("roomId"), e.error) for e in room], [("104", ROOM_LIMIT_TEXT)])
         self.assertEqual(world.room("104").status, "Normal")
+        # The refused upgrade costs nothing: the totals match a run where room 104's upgrade is never affordable.
+        control = world_with_advanced_engineering(4)
+        control.room_design("51").price = "mineral:999999"
+        self.assertEqual(run_daily(FakePss(control)).code, 0)
+        self.assertEqual((world.resources.mineral, world.resources.gas),
+                         (control.resources.mineral, control.resources.gas))
         self.assertNotIn("upgradeRooms failed", daily.log)
         assert_protocol_clean(self, daily.fake)
 
@@ -1262,6 +1268,8 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
                 if e.path == "/ResearchService/AddResearch"]
         self.assertEqual(adds, [("10", None), ("20", ROOM_LIMIT_TEXT)])
         self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10"])
+        # The refused start costs nothing: only design 10 (2000) is charged, and no other step of the run spends gas.
+        self.assertEqual(world.resources.gas, 40000 - 2000)
         self.assertNotIn("upgradeResearches failed", daily.log)
         self.assertNotIn("Unable to upgrade research", daily.log)
         assert_protocol_clean(self, daily.fake)
