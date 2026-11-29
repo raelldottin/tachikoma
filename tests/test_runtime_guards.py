@@ -4,6 +4,7 @@
 SMTP pre-validation, exit semantics aggregation, and nonfatal gameplay execution.
 """
 
+import inspect
 import sys
 import unittest
 from pathlib import Path
@@ -13,7 +14,19 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qsl, urlsplit
 from xml.sax.saxutils import quoteattr
 
-from sdk.client import ROOM_UPGRADE_BLOCKERS, SHIP_UPGRADE_REQUIRED, Client, _extract_collection
+import requests
+
+from sdk.client import (
+    BOOST_AMOUNT_TOO_LOW,
+    DAILY_REWARD_ALREADY_COLLECTED,
+    EXPECTED_REFUSALS,
+    FREE_STARBUX_REFUSED,
+    ROOM_UPGRADE_BLOCKERS,
+    SHIP_UPGRADE_REQUIRED,
+    Client,
+    _extract_collection,
+    expected_refusal,
+)
 from sdk.device import Device
 from tests.synthetic_fixtures import SYNTHETIC_ACCESS_TOKEN
 
@@ -1406,6 +1419,505 @@ class TestExitCodeAggregation(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("ERROR:root:analyzeShipLayout failed: boom", logs.output)
         self.assertEqual(client.step_calls, list(RUN_MAIN_STEPS))
+
+
+# --- daily-run-benign-refusals: the three known live refusals --------------------------------------------------------
+# The live bodies the owner quoted (2026-11-29, pss5), written out here rather than imported from the fake server so a
+# typo in the fake cannot hide a client bug.
+LIVE_DAILY = '<CollectDailyReward errorMessage="You already collected this reward."/>'
+LIVE_STARBUX = '<AddStarbux errorMessage="An error occurred."/>'
+BOOST_TEXT = "Boost amount has to be at least 5 minutes."
+PSS = "https://api.pixelstarships.com"
+DAILY_URL = (f"{PSS}/UserService/CollectDailyReward2?dailyRewardStatus=Box&argument=3"
+             f"&accessToken={SYNTHETIC_ACCESS_TOKEN}")
+STARBUX_URL = (f"{PSS}/UserService/AddStarbux2?quantity=2&clientDateTime=2026-11-29T01:02:03&checksum=abc123"
+               f"&accessToken={SYNTHETIC_ACCESS_TOKEN}")
+BOOST_URLS = {
+    "SpeedUpResearchUsingBoostGauge": f"{PSS}/ResearchService/SpeedUpResearchUsingBoostGauge?researchId=501"
+                                      f"&accessToken={SYNTHETIC_ACCESS_TOKEN}&clientDateTime=2026-11-29T01:02:03",
+    "SpeedUpRoomConstructionUsingBoostGauge": f"{PSS}/RoomService/SpeedUpRoomConstructionUsingBoostGauge?roomId=104"
+                                              f"&clientDateTime=2026-11-29T01:02:03&accessToken={SYNTHETIC_ACCESS_TOKEN}",
+    "SpeedUpShipConstructionUsingBoostGauge": f"{PSS}/ShipService/SpeedUpShipConstructionUsingBoostGauge?shipId=800"
+                                              f"&clientDateTime=2026-11-29T01:02:03&accessToken={SYNTHETIC_ACCESS_TOKEN}",
+}
+BOOST_SERVICES = {"SpeedUpResearchUsingBoostGauge": "ResearchService",
+                  "SpeedUpRoomConstructionUsingBoostGauge": "RoomService",
+                  "SpeedUpShipConstructionUsingBoostGauge": "ShipService"}
+
+
+def live_boost(element):
+    return f'<{element} errorCode="100" errorMessage="{BOOST_TEXT}"/>'
+
+
+class ExpectedRefusalTests(unittest.TestCase):
+    """sdk.client.expected_refusal: the endpoint, the exact errorMessage and the exact errorCode, or None."""
+
+    def test_each_live_refusal_is_recognised_on_its_endpoint(self):
+        rows = [(DAILY_URL, LIVE_DAILY, DAILY_REWARD_ALREADY_COLLECTED),
+                (DAILY_URL, LIVE_DAILY.encode(), DAILY_REWARD_ALREADY_COLLECTED),
+                (STARBUX_URL, LIVE_STARBUX, FREE_STARBUX_REFUSED),
+                (STARBUX_URL, LIVE_STARBUX.encode(), FREE_STARBUX_REFUSED),
+                (DAILY_URL, '<UserService><CollectDailyReward errorMessage="You already collected this reward."/>'
+                            "</UserService>", DAILY_REWARD_ALREADY_COLLECTED)]
+        for element, url in BOOST_URLS.items():
+            service = BOOST_SERVICES[element]
+            rows += [(url, live_boost(element), BOOST_AMOUNT_TOO_LOW),
+                     (url, f"<{service}>{live_boost(element)}</{service}>", BOOST_AMOUNT_TOO_LOW),
+                     (url, f'<{element} errorMessage="{BOOST_TEXT}" errorCode="100"/>', BOOST_AMOUNT_TOO_LOW)]
+        for url, body, name in rows:
+            with self.subTest(url=urlsplit(url).path, body=body):
+                refusal = expected_refusal(url, body)
+                self.assertEqual(getattr(refusal, "name", None), name)
+
+    def test_neighbour_texts_are_not_expected_refusals(self):
+        research = BOOST_URLS["SpeedUpResearchUsingBoostGauge"]
+        rows = [
+            (DAILY_URL, '<CollectDailyReward errorMessage="You already collected this reward"/>'),
+            (DAILY_URL, '<UserService><CollectDailyReward errorCode="1" '
+                        'errorMessage="You already collected this reward"/></UserService>'),
+            (DAILY_URL, '<CollectDailyReward errorMessage="You already collected this reward. "/>'),
+            (DAILY_URL, '<CollectDailyReward errorMessage=" You already collected this reward."/>'),
+            (DAILY_URL, '<CollectDailyReward errorMessage="you already collected this reward."/>'),
+            (DAILY_URL, '<CollectDailyReward errorMessage="You already collected this reward. Try again tomorrow."/>'),
+            (DAILY_URL, '<CollectDailyReward errorMessage="Sorry: You already collected this reward."/>'),
+            (research, f'<SpeedUpResearchUsingBoostGauge errorCode="1" errorMessage="{BOOST_TEXT}"/>'),
+            (research, f'<SpeedUpResearchUsingBoostGauge errorMessage="{BOOST_TEXT}"/>'),
+            (research, '<SpeedUpResearchUsingBoostGauge errorCode="100" errorMessage="Not enough boost"/>'),
+            (research, '<SpeedUpResearchUsingBoostGauge errorCode="100" '
+                       'errorMessage="Boost amount has to be at least 5 minutes"/>'),
+            (research, '<SpeedUpResearchUsingBoostGauge errorCode="1000" errorMessage="{}"/>'.format(BOOST_TEXT)),
+            (STARBUX_URL, '<AddStarbux errorMessage="An error occurred"/>'),
+            (STARBUX_URL, '<AddStarbux errorMessage="An error occurred. Please retry."/>'),
+            (STARBUX_URL, '<AddStarbux errorMessage="An Error occurred."/>'),
+        ]
+        for url, body in rows:
+            with self.subTest(body=body):
+                self.assertIsNone(expected_refusal(url, body))
+
+    def test_the_daily_and_starbux_rules_accept_any_error_code(self):
+        # The owner quoted only the text of these two refusals, so their errorCode (or its absence) is not matched.
+        for code in ("1", "0", "100", "500", ""):
+            rows = ((DAILY_URL, f'<CollectDailyReward errorCode="{code}" errorMessage="You already collected this reward."/>',
+                     DAILY_REWARD_ALREADY_COLLECTED),
+                    (STARBUX_URL, f'<UserService><AddStarbux errorMessage="An error occurred." errorCode="{code}"/>'
+                                  "</UserService>", FREE_STARBUX_REFUSED))
+            for url, body, name in rows:
+                with self.subTest(body=body):
+                    refusal = expected_refusal(url, body)
+                    self.assertEqual(getattr(refusal, "name", None), name)
+
+    def test_the_boost_rule_requires_error_code_100(self):
+        for element, url in BOOST_URLS.items():
+            for code in ("1", "0", "1000", "10", "", " 100", "0100", "00100", None):
+                attribute = "" if code is None else f' errorCode="{code}"'
+                body = f'<{element}{attribute} errorMessage="{BOOST_TEXT}"/>'
+                with self.subTest(body=body):
+                    self.assertIsNone(expected_refusal(url, body))
+            with self.subTest(element=element, code="100"):
+                self.assertEqual(getattr(expected_refusal(url, live_boost(element)), "name", None), BOOST_AMOUNT_TOO_LOW)
+
+    def test_a_refusal_text_on_another_endpoint_is_not_expected(self):
+        travel = f"{PSS}/GalaxyService/SpeedUpTravelling?accessToken={SYNTHETIC_ACCESS_TOKEN}"
+        authorize = f"{PSS}/UserService/UserEmailPasswordAuthorize4?checksum=x"
+        credits_url = f"{PSS}/ResearchService/SpeedUpResearchUsingCredits?researchId=501"
+        rows = [
+            (travel, LIVE_STARBUX),
+            (authorize, LIVE_STARBUX),
+            (DAILY_URL, LIVE_STARBUX),
+            (STARBUX_URL, LIVE_DAILY),
+            (STARBUX_URL, live_boost("AddStarbux")),
+            (DAILY_URL, live_boost("CollectDailyReward")),
+            (credits_url, live_boost("SpeedUpResearchUsingCredits")),
+            (BOOST_URLS["SpeedUpRoomConstructionUsingBoostGauge"], LIVE_STARBUX),
+            (f"{PSS}/UserService/AddStarbux2Extra?quantity=1", LIVE_STARBUX),
+            (f"{PSS}/UserService/CollectDailyReward2Extra?argument=3", LIVE_DAILY),
+            (f"{PSS}/Other/UserService/AddStarbux2?quantity=1", LIVE_STARBUX),
+            (f"{PSS}/MessageService/Redirect?next=/UserService/AddStarbux2", LIVE_STARBUX),
+            (f"{PSS}/MessageService/Redirect?next=/UserService/CollectDailyReward2", LIVE_DAILY),
+        ]
+        for url, body in rows:
+            with self.subTest(url=url, body=body):
+                self.assertIsNone(expected_refusal(url, body))
+
+    def test_the_first_error_element_in_document_order_decides(self):
+        # Repeated elements (an xmltodict list): the first one carrying an errorMessage is the one matched.
+        first_live = ('<UserService><AddStarbux errorMessage="An error occurred."/>'
+                      '<AddStarbux errorMessage="Something else."/></UserService>')
+        first_other = ('<UserService><AddStarbux errorMessage="Something else."/>'
+                       '<AddStarbux errorMessage="An error occurred."/></UserService>')
+        self.assertEqual(getattr(expected_refusal(STARBUX_URL, first_live), "name", None), FREE_STARBUX_REFUSED)
+        self.assertIsNone(expected_refusal(STARBUX_URL, first_other))
+
+    def test_malformed_or_missing_bodies_are_not_expected_refusals_and_never_raise(self):
+        rows = [(DAILY_URL, None), (DAILY_URL, ""), (DAILY_URL, b""), (DAILY_URL, MagicMock()), (DAILY_URL, 42),
+                (DAILY_URL, '<CollectDailyReward errorMessage="You already collected this reward."'),
+                (DAILY_URL, "You already collected this reward."),
+                (DAILY_URL, 'errorMessage="You already collected this reward."'),
+                (STARBUX_URL, "<AddStarbux errorMessage=An error occurred./>"),
+                (DAILY_URL, "<CollectDailyReward><errorMessage>You already collected this reward.</errorMessage>"
+                            "</CollectDailyReward>"),
+                (None, LIVE_DAILY), ("", LIVE_DAILY), (MagicMock(), LIVE_DAILY), (b"/UserService/AddStarbux2",
+                                                                                LIVE_STARBUX)]
+        for url, body in rows:
+            with self.subTest(url=url, body=body):
+                self.assertIsNone(expected_refusal(url, body))
+
+    def test_a_reply_without_an_error_message_is_not_parsed(self):
+        # A success reply (the ship boost returns the whole ship) is never parsed just to find no refusal.
+        ship = BOOST_URLS["SpeedUpShipConstructionUsingBoostGauge"]
+        with patch("sdk.client.xmltodict.parse") as parse:
+            self.assertIsNone(expected_refusal(ship, '<ShipService><SpeedUpShipConstructionUsingBoostGauge><Ship/>'
+                                                     "</SpeedUpShipConstructionUsingBoostGauge></ShipService>"))
+            self.assertIsNone(expected_refusal(DAILY_URL, b"<UserService><CollectDailyReward/></UserService>"))
+        parse.assert_not_called()
+
+    def test_the_client_helper_matches_one_named_refusal_and_never_raises(self):
+        self.assertIs(Client._refusal(STARBUX_URL, http_reply(LIVE_STARBUX), FREE_STARBUX_REFUSED), True)
+        self.assertIs(Client._refusal(STARBUX_URL, http_reply(LIVE_STARBUX), DAILY_REWARD_ALREADY_COLLECTED), False)
+        self.assertIs(Client._refusal(DAILY_URL, http_reply(LIVE_STARBUX), FREE_STARBUX_REFUSED), False)
+        for answer in (None, MagicMock(text=None), MagicMock(text=b'<AddStarbux errorMessage="An error occurred."/>'),
+                       not_found(), object()):
+            with self.subTest(answer=answer):
+                self.assertIs(Client._refusal(STARBUX_URL, answer, FREE_STARBUX_REFUSED), False)
+        with patch("sdk.client.expected_refusal") as classify:
+            self.assertIs(Client._refusal(STARBUX_URL, http_reply("<AddStarbux/>"), FREE_STARBUX_REFUSED), False)
+        classify.assert_not_called()
+
+    def test_the_table_names_each_refusal_once(self):
+        self.assertEqual(sorted(rule.name for rule in EXPECTED_REFUSALS),
+                         sorted({BOOST_AMOUNT_TOO_LOW, DAILY_REWARD_ALREADY_COLLECTED, FREE_STARBUX_REFUSED}))
+
+
+PRIVATE_INFO = {"@Name": "SecretCaptain", "@Id": "USER-77", "@Email": "c@example.invalid"}
+
+
+def plain_client(**info):
+    """A logged-in Client (no network) whose login info carries a name, an id and an email that must never be logged."""
+    client = Client(device=MagicMock(spec=Device))
+    client.accessToken = SYNTHETIC_ACCESS_TOKEN
+    client.user = MagicMock(id="1", isAuthorized=True)
+    client.info = {**PRIVATE_INFO, **info}
+    return client
+
+
+def http_reply(text, status=200):
+    return MagicMock(status_code=status, text=text, content=text.encode())
+
+
+class RequestRefusalLoggingTests(unittest.TestCase):
+    """The real Client.request (rate limiter unwrapped) over a mocked session."""
+
+    def setUp(self):
+        unwrapped = patch.object(Client, "request", inspect.unwrap(Client.request))
+        unwrapped.start()
+        self.addCleanup(unwrapped.stop)
+
+    def send(self, client, url, text):
+        reply = http_reply(text)
+        client.session = MagicMock()
+        client.session.request.return_value = reply
+        return reply, client.request(url, "POST")
+
+    def assert_nothing_private(self, output):
+        for secret in (SYNTHETIC_ACCESS_TOKEN, "SecretCaptain", "USER-77", "c@example.invalid", "accessToken",
+                       "checksum", "abc123"):
+            self.assertNotIn(secret, output)
+
+    def test_an_expected_refusal_logs_one_info_line_with_the_login_values_and_no_error(self):
+        rows = ((DAILY_URL, LIVE_DAILY, "/UserService/CollectDailyReward2", "You already collected this reward."),
+                (STARBUX_URL, LIVE_STARBUX, "/UserService/AddStarbux2", "An error occurred."),
+                (BOOST_URLS["SpeedUpRoomConstructionUsingBoostGauge"],
+                 live_boost("SpeedUpRoomConstructionUsingBoostGauge"),
+                 "/RoomService/SpeedUpRoomConstructionUsingBoostGauge", BOOST_TEXT),
+                (DAILY_URL, '<CollectDailyReward errorCode="1" errorMessage="You already collected this reward."/>',
+                 "/UserService/CollectDailyReward2", "You already collected this reward."),
+                (STARBUX_URL, '<AddStarbux errorCode="7" errorMessage="An error occurred."/>',
+                 "/UserService/AddStarbux2", "An error occurred."))
+        for url, body, path, text in rows:
+            with self.subTest(path=path):
+                client = plain_client(**{"@DailyRewardStatus": "1", "@FreeStarbuxReceivedToday": "4",
+                                         "@BoostAmount": "3"})
+                with self.assertLogs(level="DEBUG") as logs:
+                    reply, response = self.send(client, url, body)
+                self.assertIs(response, reply)
+                self.assertEqual([record.levelname for record in logs.records], ["INFO"])
+                self.assertEqual(logs.records[0].getMessage(),
+                                 f"Expected refusal from {path}: {text} (login values: @DailyRewardStatus=1, "
+                                 "@FreeStarbuxReceivedToday=4, @BoostAmount=3)")
+                self.assert_nothing_private("\n".join(logs.output))
+                client.session.request.assert_called_once()
+
+    def test_missing_login_values_are_logged_as_missing(self):
+        client = plain_client()
+        with self.assertLogs(level="INFO") as logs:
+            self.send(client, STARBUX_URL, LIVE_STARBUX)
+        self.assertTrue(logs.records[0].getMessage().endswith(
+            "(login values: @DailyRewardStatus=missing, @FreeStarbuxReceivedToday=missing, @BoostAmount=missing)"))
+
+    def test_an_empty_login_value_is_logged_empty_not_missing(self):
+        client = plain_client(**{"@DailyRewardStatus": "", "@FreeStarbuxReceivedToday": "0"})
+        with self.assertLogs(level="INFO") as logs:
+            self.send(client, STARBUX_URL, LIVE_STARBUX)
+        self.assertTrue(logs.records[0].getMessage().endswith(
+            "(login values: @DailyRewardStatus=, @FreeStarbuxReceivedToday=0, @BoostAmount=missing)"))
+
+    def test_a_client_without_login_info_still_logs_the_refusal_and_never_raises(self):
+        for info in (None, "not a dict", ["@BoostAmount"]):
+            with self.subTest(info=info):
+                client = plain_client()
+                client.info = info
+                with self.assertLogs(level="INFO") as logs:
+                    reply, response = self.send(client, STARBUX_URL, LIVE_STARBUX)
+                self.assertIs(response, reply)
+                self.assertEqual([record.levelname for record in logs.records], ["INFO"])
+                self.assertTrue(logs.records[0].getMessage().endswith(
+                    "(login values: @DailyRewardStatus=missing, @FreeStarbuxReceivedToday=missing, "
+                    "@BoostAmount=missing)"))
+
+    def test_a_login_value_that_is_a_secret_is_redacted(self):
+        client = plain_client(**{"@BoostAmount": f"accessToken={SYNTHETIC_ACCESS_TOKEN}"})
+        with self.assertLogs(level="INFO") as logs:
+            self.send(client, STARBUX_URL, LIVE_STARBUX)
+        self.assertNotIn(SYNTHETIC_ACCESS_TOKEN, "\n".join(logs.output))
+
+    def test_other_error_messages_still_log_at_error(self):
+        travel = f"{PSS}/GalaxyService/SpeedUpTravelling?accessToken={SYNTHETIC_ACCESS_TOKEN}"
+        rows = ((travel, LIVE_STARBUX),
+                (DAILY_URL, '<UserService><CollectDailyReward errorCode="1" '
+                            'errorMessage="You already collected this reward"/></UserService>'),
+                (BOOST_URLS["SpeedUpResearchUsingBoostGauge"],
+                 f'<SpeedUpResearchUsingBoostGauge errorCode="1" errorMessage="{BOOST_TEXT}"/>'),
+                (STARBUX_URL, '<AddStarbux errorMessage="An error occurred"/>'))
+        for url, body in rows:
+            with self.subTest(body=body):
+                client = plain_client(**{"@BoostAmount": "3"})
+                with self.assertLogs(level="DEBUG") as logs:
+                    self.send(client, url, body)
+                self.assertEqual([record.levelname for record in logs.records], ["ERROR"])
+                self.assertNotIn("Expected refusal", "\n".join(logs.output))
+
+    def test_lab_and_storage_replies_keep_their_handling(self):
+        client = plain_client()
+        with self.assertNoLogs(level="DEBUG"):
+            self.send(client, f"{PSS}/ResearchService/CollectResearch", '<X errorMessage="Please upgrade your lab room."/>')
+        with self.assertLogs(level="DEBUG") as logs:
+            self.send(client, f"{PSS}/MessageService/CollectReward2",
+                      '<CollectReward errorMessage="You cannot collect this reward as your storage is full."/>')
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
+
+    def test_an_expected_refusal_on_the_reauthorized_retry_is_logged(self):
+        client = plain_client(**{"@DailyRewardStatus": "0", "@FreeStarbuxReceivedToday": "4", "@BoostAmount": "3"})
+        client.quickReload = MagicMock()
+        retried = http_reply(LIVE_DAILY)
+        client.session = MagicMock()
+        client.session.request.side_effect = [
+            http_reply('<CollectDailyReward errorMessage="Failed to authorize access token"/>'), retried]
+        with self.assertLogs(level="DEBUG") as logs:
+            self.assertIs(client.request(DAILY_URL, "POST"), retried)
+        client.quickReload.assert_called_once()
+        refusals = [record.getMessage() for record in logs.records if record.getMessage().startswith("Expected")]
+        self.assertEqual(refusals, ["Expected refusal from /UserService/CollectDailyReward2: You already collected "
+                                    "this reward. (login values: @DailyRewardStatus=0, @FreeStarbuxReceivedToday=4, "
+                                    "@BoostAmount=3)"])
+        self.assertEqual([r.levelname for r in logs.records if r.getMessage().startswith("Expected")], ["INFO"])
+        self.assert_nothing_private("\n".join(refusals))
+
+    def test_a_reply_without_an_error_logs_nothing(self):
+        with self.assertNoLogs(level="DEBUG"):
+            self.send(plain_client(), DAILY_URL, '<UserService><CollectDailyReward><User DailyRewardStatus="1"/>'
+                                                 "</CollectDailyReward></UserService>")
+
+
+def not_found():
+    response = requests.Response()
+    response.status_code = 404
+    response._content = b""
+    return response
+
+
+DAILY_SUCCESS = ('<UserService><CollectDailyReward><User Id="1" DailyRewardStatus="1"/></CollectDailyReward>'
+                 "</UserService>")
+COLLECTED = "You have collected the daily reward from the dropship."
+ALREADY_COLLECTED = "You have already collected the daily reward from the dropship."
+
+
+class CollectDailyRewardOutcomeTests(unittest.TestCase):
+    """collectDailyReward's result for each CollectDailyReward2 reply (Client.request patched)."""
+
+    def collect(self, answer):
+        client = plain_client(**{"@DailyRewardStatus": "0"})
+        client.todayLiveOps = {"LiveOpsService": {"GetTodayLiveOps": {"LiveOps": {"@DailyRewardArgument": "3"}}}}
+        with patch.object(Client, "request", return_value=answer) as request, \
+                self.assertLogs(level="DEBUG") as logs:
+            result = client.collectDailyReward()
+        self.assertEqual([call.args for call in request.call_args_list], [(DAILY_URL, "POST")])
+        return client, result, "\n".join(logs.output)
+
+    def test_a_success_reply_is_collected(self):
+        _client, result, output = self.collect(http_reply(DAILY_SUCCESS))
+        self.assertIs(result, True)
+        self.assertIn(COLLECTED, output)
+        self.assertNotIn("WARNING", output)
+
+    def test_the_live_already_collected_reply_counts_as_collected(self):
+        client, result, output = self.collect(http_reply(LIVE_DAILY))
+        self.assertIs(result, True)
+        self.assertEqual(client.dailyReward, 1)
+        self.assertIn(ALREADY_COLLECTED, output)
+        self.assertNotIn(COLLECTED, output)
+
+    def test_the_live_text_with_any_error_code_counts_as_collected(self):
+        for code in ("1", "100"):
+            with self.subTest(code=code):
+                client, result, output = self.collect(http_reply(
+                    f'<CollectDailyReward errorCode="{code}" errorMessage="You already collected this reward."/>'))
+                self.assertIs(result, True)
+                self.assertEqual(client.dailyReward, 1)
+                self.assertIn(ALREADY_COLLECTED, output)
+                self.assertNotIn("WARNING", output)
+
+    def test_any_other_error_reply_is_not_collected(self):
+        # DR1: every errorMessage reply used to be logged as collected and returned True.
+        rows = ('<UserService><CollectDailyReward errorMessage="Failed to authorize access token"/></UserService>',
+                '<CollectDailyReward errorMessage="An error occurred."/>',
+                '<CollectDailyReward errorCode="1" errorMessage="Already collected"/>',
+                # Shares "already collected" with the live text but is not it, nor a pre-slice variant of it.
+                '<CollectDailyReward errorCode="1" errorMessage="This box was already collected on another device"/>')
+        for body in rows:
+            with self.subTest(body=body):
+                client, result, output = self.collect(http_reply(body))
+                self.assertIs(result, False)
+                self.assertIn("WARNING", output)
+                self.assertIn("The daily reward was not collected: the server refused the request.", output)
+                self.assertNotIn(COLLECTED, output)
+                self.assertNotIn(ALREADY_COLLECTED, output)
+                self.assertNotEqual(client.dailyReward, 1)
+                self.assertEqual(client.dailyRewardTimestamp, 0)
+
+    def test_already_collected_variants_count_as_collected_but_log_at_error(self):
+        # The pre-slice substring match still counts these as collected; only the exact live text is an expected
+        # refusal, so request() keeps logging the variants (the fake's default errorCode="1" text) at ERROR.
+        rows = ('<UserService><CollectDailyReward errorCode="1" errorMessage="You already collected this reward"/>'
+                "</UserService>",
+                '<CollectDailyReward errorMessage="You already collected this reward"/>',
+                '<CollectDailyReward errorMessage="You already collected this reward. Come back tomorrow."/>')
+        for body in rows:
+            with self.subTest(body=body):
+                client = plain_client(**{"@DailyRewardStatus": "0"})
+                client.todayLiveOps = {"LiveOpsService": {"GetTodayLiveOps": {"LiveOps": {"@DailyRewardArgument": "3"}}}}
+                client.session = MagicMock()
+                client.session.request.return_value = http_reply(body)
+                with patch.object(Client, "request", inspect.unwrap(Client.request)), \
+                        self.assertLogs(level="DEBUG") as logs:
+                    result = client.collectDailyReward()
+                output = "\n".join(logs.output)
+                self.assertIs(result, True)
+                self.assertEqual(client.dailyReward, 1)
+                self.assertIn(ALREADY_COLLECTED, output)
+                self.assertEqual([r.levelname for r in logs.records], ["ERROR", "INFO"])
+                self.assertNotIn("Expected refusal", output)
+                self.assertNotIn("WARNING", output)
+
+    def test_a_falsy_reply_is_not_collected(self):
+        client = plain_client(**{"@DailyRewardStatus": "0"})
+        client.todayLiveOps = {"LiveOpsService": {"GetTodayLiveOps": {"LiveOps": {"@DailyRewardArgument": "3"}}}}
+        with patch.object(Client, "request", return_value=not_found()), self.assertNoLogs(level="INFO"):
+            self.assertIs(client.collectDailyReward(), False)
+
+
+class FreeStarbuxRefusalTests(unittest.TestCase):
+    """grabFlyingStarbux after an AddStarbux2 reply (Client.request patched)."""
+
+    def setUp(self):
+        self.client = self.fresh_client()
+
+    @staticmethod
+    def fresh_client():
+        client = plain_client(**{"@FreeStarbuxReceivedToday": "4"})
+        client.freeStarbuxToday = 4
+        client.freeStarbuxTodayTimestamp = 0
+        client.quickReload = MagicMock()
+        return client
+
+    @staticmethod
+    def add_starbux_calls(request):
+        return [call for call in request.call_args_list if urlsplit(call.args[0]).path == "/UserService/AddStarbux2"]
+
+    def test_the_live_refusal_stops_free_starbux_for_the_rest_of_the_run(self):
+        with patch.object(Client, "request", return_value=http_reply(LIVE_STARBUX)) as request:
+            self.assertIs(self.client.grabFlyingStarbux(), False)
+            self.assertEqual(len(request.call_args_list), 1)
+            self.assertEqual(len(self.add_starbux_calls(request)), 1)
+            self.client.quickReload.assert_not_called()
+            self.assertIs(self.client.freeStarbuxRefused, True)
+            self.assertEqual(self.client.freeStarbuxToday, 4)
+            self.client.freeStarbuxTodayTimestamp = 0
+            self.assertIs(self.client.grabFlyingStarbux(), False)
+            self.assertEqual(len(request.call_args_list), 1)
+        self.client.quickReload.assert_not_called()
+
+    def test_the_live_text_with_an_error_code_also_stops_free_starbux(self):
+        answer = http_reply('<UserService><AddStarbux errorCode="1" errorMessage="An error occurred."/></UserService>')
+        with patch.object(Client, "request", return_value=answer) as request:
+            self.assertIs(self.client.grabFlyingStarbux(), False)
+            self.client.freeStarbuxTodayTimestamp = 0
+            self.assertIs(self.client.grabFlyingStarbux(), False)
+        self.assertEqual(len(self.add_starbux_calls(request)), 1)
+        self.assertIs(self.client.freeStarbuxRefused, True)
+        self.client.quickReload.assert_not_called()
+
+    def test_the_stop_is_logged_at_info(self):
+        with patch.object(Client, "request", return_value=http_reply(LIVE_STARBUX)), \
+                self.assertLogs(level="INFO") as logs:
+            self.client.grabFlyingStarbux()
+            self.client.grabFlyingStarbux()
+        output = "\n".join(logs.output)
+        self.assertIn("The server refused free starbux; no more grabs this run.", output)
+        self.assertIn("Free starbux were refused earlier this run; not grabbing again.", output)
+
+    def test_other_add_starbux_failures_keep_todays_behaviour(self):
+        rows = (http_reply('<AddStarbux errorMessage="An error occurred"/>'),
+                http_reply('<AddStarbux errorCode="1" errorMessage="An error occurred. "/>'),
+                http_reply('<AddStarbux errorMessage="Not now."/>'),
+                http_reply('<UserService><AddStarbux errorMessage="Failed"/></UserService>'),
+                not_found())
+        for answer in rows:
+            with self.subTest(answer=getattr(answer, "text", answer)):
+                client = self.fresh_client()
+                with patch.object(Client, "request", return_value=answer) as request:
+                    self.assertIs(client.grabFlyingStarbux(), False)
+                    client.quickReload.assert_called_once()
+                    self.assertIs(client.freeStarbuxRefused, False)
+                    client.freeStarbuxTodayTimestamp = 0
+                    client.grabFlyingStarbux()
+                    self.assertEqual(len(self.add_starbux_calls(request)), 2)
+
+    def test_a_refusal_on_one_client_does_not_stop_another(self):
+        with patch.object(Client, "request", return_value=http_reply(LIVE_STARBUX)):
+            self.client.grabFlyingStarbux()
+        self.assertIs(self.client.freeStarbuxRefused, True)
+        self.assertIs(Client.freeStarbuxRefused, False)
+        other = self.fresh_client()
+        with patch.object(Client, "request", return_value=http_reply(LIVE_STARBUX)) as request:
+            other.grabFlyingStarbux()
+        self.assertEqual(len(self.add_starbux_calls(request)), 1)
+
+    def test_a_reauthorization_later_in_the_run_keeps_the_stop(self):
+        # request() logs in again through quickReload() when a token expires, and a run may call login() again:
+        # neither ends the run, so neither may un-stop free starbux.
+        with patch.object(Client, "request", return_value=http_reply(LIVE_STARBUX)):
+            self.client.grabFlyingStarbux()
+        self.client.device.refreshToken = "synthetic-refresh"
+        with patch.object(Client, "create_device_session", return_value=True), \
+                patch.object(Client, "getLatestVersion3"), patch.object(Client, "getTodayLiveOps2"):
+            Client.quickReload(self.client)  # fresh_client() mocks the instance's quickReload
+            self.client.accessToken = SYNTHETIC_ACCESS_TOKEN
+            self.assertIs(self.client.login(), True)
+        self.assertIs(self.client.freeStarbuxRefused, True)
+        self.client.freeStarbuxTodayTimestamp = 0
+        with patch.object(Client, "request", return_value=http_reply(LIVE_STARBUX)) as request:
+            self.assertIs(self.client.grabFlyingStarbux(), False)
+        self.assertEqual(self.add_starbux_calls(request), [])
 
 
 if __name__ == "__main__":

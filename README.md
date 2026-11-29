@@ -95,7 +95,11 @@ After `upgradeRooms`, the daily run spends the boost gauge on at most one item t
 2. Each upgrading room, in the ship record's order, by its `@RoomId` (`RoomService/SpeedUpRoomConstructionUsingBoostGauge`).
 3. A ship upgrade, when `@UpgradeShipDesignId` is not `""` or `"0"`, by its `@ShipId` (`ShipService/SpeedUpShipConstructionUsingBoostGauge`). The live game uses this construction endpoint for ship upgrades too.
 
-`Client.speedUpBoostGauge` tries the candidates in that order and stops after the first success. A refused or failed call, such as one with an empty gauge, moves on to the next candidate. A failed boost never fails the daily run, and the bot never spends starbux on a speedup.
+`Client.speedUpBoostGauge` tries the candidates in that order and stops after the first success. A refused or failed call, such as one with an empty gauge, moves on to the next candidate. The one exception is the server's errorCode 100 refusal, "Boost amount has to be at least 5 minutes.": it is about the gauge itself, so no other candidate is tried for the rest of the run. A failed boost never fails the daily run, and the bot never spends starbux on a speedup.
+
+### Expected refusals
+
+Three known server refusals are logged at INFO, not ERROR, each with one line showing the login values `@DailyRewardStatus`, `@FreeStarbuxReceivedToday` and `@BoostAmount` (values only): `CollectDailyReward2` "You already collected this reward." (counted as collected), the boost errorCode 100 refusal above, and `AddStarbux2` "An error occurred." (no re-login, and no more free-starbux grabs that run). The boost refusal needs errorCode 100 as well as its endpoint and exact text; the other two are matched by endpoint and exact text, with any errorCode or none. Every other errorMessage is still logged at ERROR. A daily-reward reply whose text merely contains "You already collected this reward" still counts as collected; any other daily-reward error fails the run instead of being logged as collected.
 
 ### Progression dry run
 
