@@ -3025,6 +3025,92 @@
       ],
       "max_files_changed": 7,
       "notes": "Owner, 2026-11-29: the exact course names are \"Advanced Engineering\" (level 1, no Lv1 suffix), \"Advanced Engineering Lv2\" and \"Advanced Engineering Lv3\"; sdk/construction.py ADVANCED_ENGINEERING_COURSES matches them exactly (merged in #322). Owner facts, 2026-11-29: (1) 2 concurrent construction slots with no Advanced Engineering; (2) each of Lv1, Lv2 and Lv3 adds 1 (capacity = 2 + level); (3) rooms, research and ship upgrades share one pool; (4) an over-cap research start gets the same reply as rooms: 'You cannot build or upgrade more rooms. Please wait for other constructions to be completed.' Unblocked on these facts. Owner questions (answered above): (1) concurrent upgrade slots with no Advanced Engineering; (2) slots added by each of Lv1, Lv2, Lv3; (3) whether rooms, research and the hull share one pool or have separate ones; (4) the server's reply to an over-cap research start (a mitmproxy capture by the owner or Hermes is fine; never a live call by an agent). Record the answers in this entry's notes before unblocking. Why: the fleet planner (sdk/policy/progression.py) has no overall construction cap, so the server refuses the excess, the outcome is unknown and the scheduler stops (docs/baseline/known-limitations.md 'No construction cap in planning'). The 2026-11-29 probe in advanced-engineering-construction-slots capped BaselineV1 directly with a guessed rule (base 1 + level, shared pool): 66 failures and 4 errors across test_simulation, test_training_workflow_benchmark (make training-benchmark red), test_fleet_execute, test_fleet_dry_run, test_fleet_concurrent, test_daily_scheduler, test_hull_reserve_policy, test_progression_dry_run, test_training_endpoints, test_trial_report_fleet and test_uncertain_spend, because existing fixtures plan several research starts and room upgrades at once at level 0. Work: add the cap as a NEW policy (for example 'construction-cap-v1', the way 'hull-reserve-v1' was added in sdk/policy/progression.py and wired in sdk/fleet/factory.py), so baseline-v1, fleet-v1, hull-reserve-v1, their digests and every existing fixture stay unchanged. It reuses sdk/construction.py with the owner's confirmed table; counts research Researching, rooms Upgrading and a hull upgrade under way against the right pool(s); admits construction actions in the existing priority order up to the free slots and rejects the rest with 'construction slots full (<in_flight>/<capacity>)'; with research data missing it falls back to the confirmed base, never unlimited. Tests in a new tests/test_construction_cap_policy.py (levels 0-3, mixed in-flight work, missing data) plus registry wiring tests. Update docs/baseline/progression-policy.md and known-limitations.md. Prohibitions: no change to existing policies or fixtures, no simulator change, no starbux, no live calls. Stop and report if any existing test must change."
+    },
+    {
+      "slice_id": "daily-run-benign-refusals",
+      "title": "Treat known daily-run refusals as expected outcomes, stop repeating them, and log the login values that explain them",
+      "status": "queued",
+      "priority": 515,
+      "domain": "safety",
+      "allowed_paths": [
+        "sdk/client.py",
+        "tests/test_boost.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/test_runtime_guards.py",
+        "tests/fakes/pss_server.py",
+        "tests/test_fake_pss_server.py",
+        "README.template",
+        "README.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [],
+      "max_files_changed": 8,
+      "notes": "Owner, 2026-11-29, from a live daily run (pss5): (1) CollectDailyReward2 replied 'You already collected this reward.' although the login pre-check (@DailyRewardStatus == \"1\", sdk/client.py ~L1625) let it through; (2) SpeedUpRoomConstructionUsingBoostGauge replied errorCode 100 'Boost amount has to be at least 5 minutes.', and speedUpBoostGauge (~L1975) then tries every remaining candidate, each getting the same refusal; (3) AddStarbux2 replied 'An error occurred.' although @FreeStarbuxReceivedToday was under the hard-coded freeStarbuxMax 10; (4) 'Not enough Starbux for Scorched Pod' is already a pre-check that sends no request (no change). Client.request (~L305-324) logs every errorMessage reply at ERROR before the caller classifies it. Work: (a) log the daily-reward 'already collected' reply, the boost errorCode 100 reply and the AddStarbux2 'An error occurred.' reply at INFO as expected refusals (exact reply text, not substrings of unrelated messages); every other errorMessage stays ERROR. (b) On the boost errorCode 100 reply, stop speedUpBoostGauge for this run (no further candidates); other boost failures keep today's move-on behaviour. This narrows candidate fallthrough only for a refusal about the gauge itself; no other strategy change. (c) On the AddStarbux2 'An error occurred.' reply, stop grabbing free starbux for the rest of the run. (d) When any of these refusals happens, log at INFO the login values @DailyRewardStatus, @FreeStarbuxReceivedToday and @BoostAmount (values only, never tokens, ids or names) so the next live run shows the real values that slice daily-run-boost-and-starbux-prechecks needs. (e) Fix the pinned bug DR1 (tests/test_daily_run_offline_e2e.py ~L1050: a rejected collect is logged as collected) if it is the same path. (f) Model the three refusals in the fake server as opt-in (default world's recorded requests unchanged). TDD; regression test for each corrected defect. Prohibitions: no starbux spend, no ...UsingCredits endpoint, no live calls or real credentials (all network mocked), no planner, policy, catalog or simulator change. README.template before README.md if the daily-run behaviour text changes."
+    },
+    {
+      "slice_id": "research-lab-first-room-upgrade",
+      "title": "When research is skipped because the lab needs an upgrade, upgrade the lab room first in the daily run",
+      "status": "queued",
+      "priority": 525,
+      "domain": "progression-policy",
+      "allowed_paths": [
+        "sdk/client.py",
+        "tests/test_runtime_guards.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/fakes/pss_server.py",
+        "tests/fakes/state.py",
+        "docs/baseline/progression-policy.md",
+        "README.template",
+        "README.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "advanced-engineering-construction-slots"
+      ],
+      "max_files_changed": 8,
+      "notes": "Owner, 2026-11-29: 'Skipped research design 3: lab upgrade required.' If a research design is skipped because a room upgrade is required, prioritize that room upgrade. This slice explicitly changes gameplay strategy (the order resources go to rooms). Today addResearch (sdk/client.py ~L2413) returns LAB_UPGRADE_REQUIRED on 'Please upgrade your lab room.', upgradeResearches moves on, and upgradeRooms (~L2297, runs right after in run.py) upgrades rooms in ship document order with no knowledge of the skip. Work: (1) upgradeResearches records that a lab upgrade was required (no instance state carried between runs; pass it explicitly or reset per call). (2) upgradeRooms, when that flag is set, tries the lab room first: the room whose design is the laboratory type, not upgrading, with an affordable next upgrade under the existing rules (strict gas/mineral < total, never starbux); then continues in today's order. If no lab room qualifies, behaviour is exactly today's. Identify the lab by design data, not by a name substring; the live RoomDesign@RoomType value for the lab is unverified (the fake uses 'Laboratory'; docs/experiments/live/g2-evidence.md:85 shows a room named 'Laboratory Lv1'), so check the captured room designs under tests/fixtures/ first and record what was used. ResearchDesign@RequiredLabLevel (live_research_designs.xml) may confirm the lab level needed; use it only if it is present. (3) Respect the shared construction-slot pool from advanced-engineering-construction-slots (research leaves one slot for rooms). (4) Tests: TDD; a client test and an offline e2e where research is lab-gated and the lab upgrade is sent before other rooms; when no research is lab-gated the default world's recorded requests are unchanged. Update docs/baseline/progression-policy.md; README.template before README.md. Prohibitions: no starbux, no ...UsingCredits endpoint, no live calls or real credentials, no planner, policy, catalog or simulator change."
+    },
+    {
+      "slice_id": "daily-run-boost-and-starbux-prechecks",
+      "title": "Skip the boost gauge under 5 minutes and stop free starbux at the real daily limit, from captured login values",
+      "status": "blocked",
+      "priority": 535,
+      "domain": "safety",
+      "entry_condition": "Owner or Hermes capture required (sanitized, never a live call by an agent): login/GetUser XML showing User@BoostAmount while the boost gauge holds a known amount (to confirm the field, its units, and that it is the gauge), and the login values plus AddStarbux2 reply at the free-starbux daily limit (to confirm the real limit or rule). The INFO lines added by daily-run-benign-refusals may supply both from the daily run's logs. Record the facts in notes, add the sanitized fixture under tests/fixtures/live_sanitized/, then set this slice to queued.",
+      "allowed_paths": [
+        "sdk/client.py",
+        "sdk/boost.py",
+        "tests/test_boost.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/fakes/pss_server.py",
+        "tests/fakes/state.py",
+        "tests/fixtures/live_sanitized/pss5/user_login.xml",
+        "docs/baseline/known-limitations.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "daily-run-benign-refusals"
+      ],
+      "max_files_changed": 8,
+      "notes": "Owner, 2026-11-29: only apply the boost gauge when the boost amount is 5 minutes or more; determine whether the account already collected the maximum free starbux for the day before collecting more. Today nothing reads a gauge amount (sdk/boost.py plan_boost_gauge reads only state/ids) and the 5-minute rule appears nowhere; User@BoostAmount exists in the pss5 login fixture (value 0) but its units and meaning are unverified, and no field shows the free-starbux cap (freeStarbuxMax = 10 is hard-coded, sdk/client.py ~L267). Work once unblocked: (1) a pure check in sdk/boost.py: no boost candidate when the captured gauge amount is under 5 minutes in its confirmed units; (2) grabFlyingStarbux uses the confirmed daily limit or rule; (3) the fake server models both; (4) update known-limitations.md. TDD. Prohibitions: no starbux spend, no ...UsingCredits endpoint, no live calls or real credentials, no invented field names."
     }
   ]
 }
