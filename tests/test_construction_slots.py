@@ -353,12 +353,33 @@ def bound_client(server):
     return client
 
 
+class LogLines(logging.Handler):
+    """The root logger's INFO-and-above lines, formatted as assertLogs formats them (tracebacks included)."""
+
+    def __init__(self):
+        super().__init__(logging.INFO)
+        self.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
+        self.lines: list[str] = []
+
+    def emit(self, record):
+        self.lines.append(self.format(record))
+
+
 def run_step(server):
-    """(upgradeResearches' return value, the request log, the log lines it wrote)."""
-    with unittest.TestCase().assertLogs(level="INFO") as logs:
+    """(upgradeResearches' return value, the request log, the log lines it wrote).
+
+    The lines are captured with a plain handler, not assertLogs: a helper that asserts would make every test that
+    only calls it look as if it checked something (the hollow-test check follows helpers).
+    """
+    root, capture = logging.getLogger(), LogLines()
+    handlers, level = root.handlers[:], root.level
+    root.handlers, root.level = [capture], logging.INFO
+    try:
         logging.info("start")
         result = bound_client(server).upgradeResearches()
-    return result, server.log, "\n".join(logs.output)
+    finally:
+        root.handlers, root.level = handlers, level
+    return result, server.log, "\n".join(capture.lines)
 
 
 def legacy_upgrade_researches(self):
