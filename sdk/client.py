@@ -2017,8 +2017,9 @@ class Client(object):
         start when no research runs, none otherwise. From level 1 one ship read counts the upgrading rooms and the
         ship upgrade, unless research alone fills the slots or no line offers a course; when it fails, the level-0
         rule applies. A line with a course in progress is skipped. Every start keeps the strict gas < gasTotal rule
-        (RS1, pinned) with the gas already spent this step deducted; resources are collected between starts only,
-        never after the last. A refusal after a start stops research for this run and returns True (the reply may be
+        (RS1, pinned) with the gas already spent this step deducted; resources are collected once before the first
+        start and then only between starts, never after the last. A lab-upgrade refusal uses no slot and moves on to
+        the next line. Any other refusal after a start stops research for this run and returns True (the reply may be
         the full pool, too little gas or a failed request); a refusal of the first attempt returns False. Never spends
         starbux.
         """

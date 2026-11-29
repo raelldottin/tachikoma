@@ -7,15 +7,19 @@ shared by room upgrades, research and the ship upgrade. All traffic goes to an i
 machine and no real credentials are used.
 """
 
+import ast
 import collections
+import itertools
 import logging
+import re
 import unittest
+from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import parse_qsl, urlsplit
 from xml.sax.saxutils import quoteattr
 
-from sdk.client import Client, _extract_collection
+from sdk.client import ROOM_UPGRADE_BLOCKERS, Client, _extract_collection
 from sdk.construction import (
     ADVANCED_ENGINEERING_COURSES,
     CONSTRUCTION_SLOTS,
@@ -30,6 +34,8 @@ from sdk.construction import (
 )
 from sdk.device import Device
 from tests.synthetic_fixtures import SYNTHETIC_ACCESS_TOKEN
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def design(did, root, name, gas="1000", starbux="0"):
@@ -435,29 +441,39 @@ class LevelZeroTests(unittest.TestCase):
         self.assertIn("[SyntheticCaptain] Education 101 is currently being researched.", text)
 
     def test_level_zero_is_request_for_request_the_legacy_step(self):
+        # name: (designs, researches, server options, (result, requests after the lists and the collect)). The
+        # recorded outcome is the legacy step's on main at c099402, frozen so that the copy above cannot drift
+        # together with production.
         scenarios = {
-            "fresh": ([*LINES], [], {}),
-            "researching": ([*LINES], [research("10", "Researching")], {}),
-            "researching unknown design": ([*LINES], [research("99", "Researching")], {}),
-            "lab then start": ([*LINES], [], {"lab": {"1"}}),
-            "all lab": ([*LINES], [], {"lab": {"1", "10", "20", "40"}}),
-            "refused": ([*LINES], [research("2", "Completed")], {"shared_cap": 0}),
-            "gas equals cost": ([design("1", "1", "Fitness 101", "3000")], [], {"gas": 3000}),
-            "starbux only": ([design("1", "1", "Fitness 101", "0", "500"), *LINES[2:]], [], {}),
-            "bad gas cost": ([design("1", "1", "Fitness 101", "lots"), *LINES[2:]], [], {}),
-            "no gas cost": ([{k: v for k, v in LINES[0].items() if k != "@GasCost"}, *LINES[2:]], [], {}),
-            "one gas": ([design("1", "1", "Fitness 101", "1"), *LINES[2:]], [], {}),
-            "one gas more than the cost": ([design("1", "1", "Fitness 101", "2999")], [], {"gas": 3000}),
-            "no designs": ([], [], {}),
-            "completed course skipped": ([*LINES], [research("1"), research("10")], {}),
-            "near-miss name": ([*LINES, design("30", "30", "Advanced Engineering")], [research("30")], {}),
-            "completed then researching record": ([*LINES], [research("1"), research("1", "Researching")], {}),
-            "researching then completed record": ([*LINES], [research("10", "Researching"), research("10")], {}),
-            "collect fails": ([*LINES], [], {"collect_fails_after": 0}),
-            "AddResearch unavailable": ([*LINES], [], {"replies": {"1": Reply("", 503)}}),
-            "AddResearch not enough gas": ([*LINES], [], {"replies": {"1": Reply(NOT_ENOUGH_GAS)}}),
+            "fresh": ([*LINES], [], {}, (True, [add("1")])),
+            "researching": ([*LINES], [research("10", "Researching")], {}, (True, [])),
+            "researching unknown design": ([*LINES], [research("99", "Researching")], {}, (True, [add("1")])),
+            "lab then start": ([*LINES], [], {"lab": {"1"}}, (True, [add("1"), add("10")])),
+            "all lab": ([*LINES], [], {"lab": {"1", "10", "20", "40"}},
+                        (True, [add("1"), add("10"), add("20"), add("40")])),
+            "refused": ([*LINES], [research("2", "Completed")], {"shared_cap": 0}, (False, [add("1")])),
+            "gas equals cost": ([design("1", "1", "Fitness 101", "3000")], [], {"gas": 3000}, (True, [])),
+            "starbux only": ([design("1", "1", "Fitness 101", "0", "500"), *LINES[2:]], [], {}, (True, [add("10")])),
+            "bad gas cost": ([design("1", "1", "Fitness 101", "lots"), *LINES[2:]], [], {}, (False, [])),
+            "no gas cost": ([{k: v for k, v in LINES[0].items() if k != "@GasCost"}, *LINES[2:]], [], {},
+                            (True, [add("10")])),
+            "one gas": ([design("1", "1", "Fitness 101", "1"), *LINES[2:]], [], {}, (True, [add("1")])),
+            "one gas more than the cost": ([design("1", "1", "Fitness 101", "2999")], [], {"gas": 3000},
+                                           (True, [add("1")])),
+            "no designs": ([], [], {}, (True, [])),
+            "completed course skipped": ([*LINES], [research("1"), research("10")], {}, (True, [add("2")])),
+            "near-miss name": ([*LINES, design("30", "30", "Advanced Engineering")], [research("30")], {},
+                               (True, [add("1")])),
+            "completed then researching record": ([*LINES], [research("1"), research("1", "Researching")], {},
+                                                  (True, [add("2")])),
+            "researching then completed record": ([*LINES], [research("10", "Researching"), research("10")], {},
+                                                  (True, [])),
+            "collect fails": ([*LINES], [], {"collect_fails_after": 0}, (True, [])),
+            "AddResearch unavailable": ([*LINES], [], {"replies": {"1": Reply("", 503)}}, (False, [add("1")])),
+            "AddResearch not enough gas": ([*LINES], [], {"replies": {"1": Reply(NOT_ENOUGH_GAS)}},
+                                           (False, [add("1")])),
         }
-        for name, (designs, researches, kwargs) in scenarios.items():
+        for name, (designs, researches, kwargs, (result, requests)) in scenarios.items():
             with self.subTest(name):
                 legacy, current = (FakeResearchServer(designs, researches, **kwargs) for _ in range(2))
                 old_client, new_client = bound_client(legacy), bound_client(current)
@@ -467,6 +483,7 @@ class LevelZeroTests(unittest.TestCase):
                 with self.assertLogs(level="DEBUG") as new_logs:
                     logging.debug("start")
                     new_result = new_client.upgradeResearches()
+                self.assertEqual((new_result, current.log), (result, [*LISTS, COLLECT, *requests]))
                 self.assertEqual((new_result, current.log, current.researches),
                                  (old_result, legacy.log, legacy.researches))
                 self.assertEqual([line.splitlines()[0] for line in new_logs.output],
@@ -691,6 +708,56 @@ class AdvancedEngineeringTests(unittest.TestCase):
             self.assertTrue(result)
             self.assertEqual([entry for entry in log if any(word in entry for word in FORBIDDEN)], [])
             self.assertEqual({entry.split()[0] for entry in log} - {*LISTS, SHIP, COLLECT, "AddResearch"}, set())
+
+
+class DocsTests(unittest.TestCase):
+    """README.template, README.md and docs/baseline/progression-policy.md state the rules the code applies."""
+
+    def bullet(self, name):
+        lines = [line for line in (REPO / name).read_text().splitlines() if "construction slot left free" in line]
+        self.assertEqual(len(lines), 1, name)
+        return lines[0]
+
+    def section(self):
+        text = (REPO / "docs/baseline/progression-policy.md").read_text()
+        return text.split("\n## Construction slots (daily run)\n", 1)[1].split("\n## ", 1)[0]
+
+    def test_readme_repeats_the_template_bullet_and_its_slot_table(self):
+        bullet = self.bullet("README.template")
+        self.assertEqual(self.bullet("README.md"), bullet)
+        top = max(ADVANCED_ENGINEERING_COURSES.values())
+        self.assertIn(f"{CONSTRUCTION_SLOTS[0]} slots plus one per completed Advanced Engineering course "
+                      f"(Lv1-Lv{top})", bullet)
+        self.assertEqual(CONSTRUCTION_SLOTS, tuple(CONSTRUCTION_SLOTS[0] + level for level in range(top + 1)))
+
+    def test_policy_doc_states_the_owner_facts_the_code_applies(self):
+        section = self.section()
+        first = min(ADVANCED_ENGINEERING_COURSES, key=ADVANCED_ENGINEERING_COURSES.get)
+        self.assertIn(f'"{first}"', section)
+        self.assertIn(f"so the account has {CONSTRUCTION_SLOTS[0]} to {CONSTRUCTION_SLOTS[-1]} slots", section)
+        self.assertIn(f'"{ROOM_UPGRADE_BLOCKERS[0]}"', section)
+        self.assertIn("never after the last start", section)
+
+    def test_the_policy_doc_rule_is_the_code_rule(self):
+        stated = re.search(r"Research starts allowed = `([^`]+)`", self.section()).group(1)
+        expression = stated.replace("research in progress", "researching").replace("in progress", "in_progress")
+        tree = ast.parse(expression, mode="eval").body
+
+        def value(node, names):  # the doc's arithmetic only: names, integers, subtraction, max and min
+            if isinstance(node, ast.Name):
+                return names[node.id]
+            if isinstance(node, ast.Constant) and type(node.value) is int:
+                return node.value
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
+                return value(node.left, names) - value(node.right, names)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("max", "min"):
+                return {"max": max, "min": min}[node.func.id](value(arg, names) for arg in node.args)
+            raise AssertionError(f"unexpected term in the stated rule: {ast.dump(node)}")
+
+        for capacity, in_progress, researching in itertools.product(range(2, 6), range(8), range(6)):
+            names = {"capacity": capacity, "in_progress": in_progress, "researching": researching}
+            with self.subTest(**names):
+                self.assertEqual(value(tree, names), research_free_slots(capacity, in_progress, researching))
 
 
 if __name__ == "__main__":

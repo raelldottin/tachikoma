@@ -1266,6 +1266,47 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
         self.assertNotIn("Unable to upgrade research", daily.log)
         assert_protocol_clean(self, daily.fake)
 
+    def test_level_three_leaves_a_slot_the_room_step_uses_while_the_shared_cap_replaces_the_room_limit(self):
+        # Level 3 (5 slots): room 105 and the ship upgrade are under way, research takes 10 and 20 (the only
+        # affordable lines), and the fifth slot stays for room 104. The shared cap replaces max_concurrent_upgrades,
+        # so a limit of 1 upgrading room does not refuse it.
+        world = world_with_advanced_engineering(5)
+        world.researches.append(Research("32"))
+        world.max_concurrent_upgrades = 1
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(daily.paths_by_step()["upgradeResearches"], (
+            "GET /ResearchService/ListAllResearches", "GET /ResearchService/ListAllResearchDesigns2",
+            "GET /ShipService/GetShipByUserId", "POST /RoomService/CollectAllResources",
+            "POST /ResearchService/AddResearch", "POST /RoomService/CollectAllResources",
+            "POST /ResearchService/AddResearch"))
+        self.assertIn("Advanced Engineering Lv3: 3 of 5 construction slots free for research (2 under way).",
+                      daily.log)
+        self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20"])
+        room = [e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"]
+        self.assertEqual([(e.params.get("roomId"), e.error) for e in room], [("104", None)])
+        self.assertEqual((world.room("104").status, world.room("104").pending_design_id), ("Upgrading", "51"))
+        assert_protocol_clean(self, daily.fake)
+
+    def test_regression_the_room_step_reads_the_gas_total_of_the_last_collect_between_research_starts(self):
+        # run.py's upgradeRooms decides its first pass on the totals upgradeResearches' last collect left. At level 3
+        # that collect comes between the two starts: 40000 - 2000 (design 10) = 38000, while the first collect read
+        # 40000. Gas Storage Lv2 priced 38001 is then unaffordable and never requested (the fake would refuse it: only
+        # 35000 is left after design 20). Mineral Storage Lv2 is priced out so no earlier upgrade's collect refreshes
+        # the totals first.
+        world = world_with_advanced_engineering(5)
+        world.researches.append(Research("32"))
+        world.room("105").status, world.room("105").pending_design_id = "Normal", None
+        world.room_design("51").price = "mineral:999999"
+        world.room_design("61").price = "gas:38001"
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual([e.params.get("researchDesignId") for e in daily.by_step()["upgradeResearches"]
+                          if e.path == "/ResearchService/AddResearch"], ["10", "20"])
+        self.assertEqual([e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"], [])
+        self.assertEqual((world.room("105").status, world.resources.gas), ("Normal", 35000))
+        assert_protocol_clean(self, daily.fake)
+
 
 def world_without_affordable_research(gas: int):
     """The default world with ``gas`` and only the Fitness line (its next course, 202, costs 50000), so no research is
