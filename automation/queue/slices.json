@@ -2971,22 +2971,19 @@
     },
     {
       "slice_id": "advanced-engineering-construction-slots",
-      "title": "Plan and fill the concurrent construction slots that Advanced Engineering Lv1-Lv3 unlock",
+      "title": "Fill the concurrent research slots that Advanced Engineering Lv1-Lv3 unlock in the daily run",
       "status": "queued",
       "priority": 510,
       "domain": "progression-policy",
       "allowed_paths": [
         "sdk/construction.py",
         "sdk/client.py",
-        "sdk/policy/progression.py",
         "tests/test_construction_slots.py",
-        "tests/test_progression_policy.py",
         "tests/fakes/pss_server.py",
         "tests/fakes/state.py",
         "tests/test_daily_run_offline_e2e.py",
         "tests/test_runtime_guards.py",
         "docs/baseline/progression-policy.md",
-        "docs/baseline/known-limitations.md",
         "README.template",
         "README.md"
       ],
@@ -2998,8 +2995,37 @@
         "git diff --check"
       ],
       "depends_on": [],
-      "max_files_changed": 13,
-      "notes": "Owner, 2026-11-29: the research courses \"Advanced Engineering Lv1\", \"Lv2\" and \"Lv3\" each allow an additional concurrent room, research or ship upgrade. Today nothing models this. (a) The legacy daily path Client.upgradeResearches (sdk/client.py ~L2003) starts nothing while any research is Researching and breaks after one start, so extra slots go unused. (b) Client.upgradeRooms already discovers the room limit from the server's 'You cannot build or upgrade more rooms' reply, and stays as it is. (c) The fleet planner (sdk/policy/progression.py step 1, research one per line, plus room and hull upgrades) has no overall cap: the server refuses the excess, the outcome is unknown and the scheduler stops (docs/baseline/known-limitations.md 'No construction cap in planning'). Work: (1) sdk/construction.py, pure, no I/O: advanced_engineering_level(research designs, research states) finds the completed courses by exact @ResearchName match ('Advanced Engineering Lv1'..'Lv3'; a missing or unparseable course counts as not completed); construction_capacity(level) from ONE data table; in_flight(snapshot-like counts: research Researching, rooms Upgrading, hull upgrade under way); free_slots = max(0, capacity - in_flight). Capacity rule, owner facts still unconfirmed: base slots with no Advanced Engineering, slots per level, and whether rooms, research and hull share one pool. Use the conservative rule base 1 + level, one shared pool, so the planner can only under-plan, never over-plan; mark the table as awaiting owner confirmation in the docstring and in docs/baseline/progression-policy.md. (2) Fleet planner: admit at most free_slots construction actions (add_research, room upgrades, upgrade_ship) per plan, in the existing priority order; every action past the cap gets a Rejection with reason 'construction slots full (<in_flight>/<capacity>)'. Missing research section or designs -> capacity unknown -> fall back to the conservative base, never unlimited. Update known-limitations.md. (3) Legacy Client.upgradeResearches: start research while slots allow instead of stopping after one, still one design per research line, still the strict gas < gasTotal rule (RS1), still never starbux. Discovery-based like upgradeRooms: stop at the first refused addResearch after a successful start and treat it as the cap (not a run failure); keep today's return values otherwise. Collect resources between starts as upgradeRooms does. Do not change room or ship upgrade logic. (4) Tests (TDD, observe each fail first): table-driven construction tests (levels 0-3, missing courses, name near-misses such as 'Advanced Engineering' without Lv or 'Advanced Engineering Lv4', in-flight above capacity -> 0); planner tests at levels 0-3 with mixed in-flight work; the offline e2e (tests/fakes) gains an account with Advanced Engineering Lv2 and enforces a server-side cap in the fake so overrun shows as a refusal; update the characterization that pins 'upgradeResearches stops after its first start' to the new behaviour, with the reason in the test. Regression test for the corrected defect (research never filled extra slots). Prohibitions: no starbux spend, no ...UsingCredits endpoints, no live calls or real credentials (all network mocked), no change to research ordering or to which research is chosen (no prioritising Advanced Engineering itself: that is a strategy change for the owner), no simulator changes. README.template before README.md if daily-run behaviour is described there. Full gate plus tests.test_daily_run_offline_e2e must pass. Stop and report if the work needs a file outside allowed_paths, a snapshot or catalog change, or if offline data contradicts the owner's statement."
+      "max_files_changed": 10,
+      "notes": "Split on 2026-11-29 from the first version of this slice, whose probe showed the fleet-planner cap breaks 66 tests in 11 modules outside its paths; the planner cap moved to advanced-engineering-planner-cap. Owner, 2026-11-29: the research courses \"Advanced Engineering Lv1\", \"Lv2\" and \"Lv3\" each allow an additional concurrent room, research or ship upgrade. Defect: the legacy daily path Client.upgradeResearches (sdk/client.py ~L2003) starts nothing while any research is Researching and breaks after one start, so the extra slots go unused. Work: (1) sdk/construction.py, pure, no I/O, no clock: advanced_engineering_level(research designs, research states) finds completed courses by exact @ResearchName ('Advanced Engineering Lv1'..'Lv3'; missing, unparseable or near-miss names such as 'Advanced Engineering' or 'Advanced Engineering Lv4' count as not completed); construction_capacity(level) from ONE data table, rule base 1 + level, marked in its docstring as awaiting owner confirmation (base slots, slots per level, shared or separate pools); research_free_slots(capacity, researching_count) = max(0, capacity - researching_count). The planner cap slice will reuse this module. (2) Client.upgradeResearches: bound new starts by research_free_slots, counting research in progress only (room and hull work is not counted here). At level 0 this keeps today's behaviour exactly: nothing starts while a research is running, and at most one start otherwise. Skip any research line that already has a research in progress; still one design per research line; still the strict gas < gasTotal rule (RS1); never starbux. Collect resources between starts only, never after the last. Stop at the first refused addResearch after a successful start and treat it as the cap (not a failure); a refusal on the first attempt still returns False as today. Do not change room or ship upgrade logic, research ordering or which research is chosen (no prioritising Advanced Engineering). (3) Tests, TDD (observe each fail first): table-driven construction tests; client tests at levels 0-3 with research in progress; the default offline e2e world keeps exactly its current requests (update only the golden comment's reason); add an account with Advanced Engineering Lv2 and an opt-in shared construction cap in the fake server, so the e2e shows the account filling its free research slots and stopping at the fake's refusal. Regression test for the corrected defect. Prohibitions: no starbux, no ...UsingCredits endpoint, no live calls or real credentials (all network mocked), no fleet planner, policy, snapshot, catalog or simulator change. README.template before README.md where the daily run's research behaviour is described; docs/baseline/progression-policy.md where it says the planner mirrors Client.upgradeResearches, note the planner still plans at most one per line until the planner cap slice. Full gate plus tests.test_daily_run_offline_e2e and make training-benchmark must pass. Stop and report if the work needs a file outside allowed_paths."
+    },
+    {
+      "slice_id": "advanced-engineering-planner-cap",
+      "title": "Cap fleet construction plans at the slots Advanced Engineering allows, as a new policy",
+      "status": "blocked",
+      "entry_condition": "Owner facts required: the concurrent upgrade slots with no Advanced Engineering, the slots each of Lv1-Lv3 adds, whether rooms, research and the hull share one pool, and the server's reply to an over-cap research start. Record them in notes, then set this slice to queued.",
+      "priority": 520,
+      "domain": "progression-policy",
+      "allowed_paths": [
+        "sdk/construction.py",
+        "sdk/policy/progression.py",
+        "sdk/fleet/factory.py",
+        "tests/test_construction_cap_policy.py",
+        "tests/test_progression_policy.py",
+        "docs/baseline/progression-policy.md",
+        "docs/baseline/known-limitations.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "advanced-engineering-construction-slots"
+      ],
+      "max_files_changed": 7,
+      "notes": "BLOCKED on owner facts; unblock only after the owner answers: (1) concurrent upgrade slots with no Advanced Engineering; (2) slots added by each of Lv1, Lv2, Lv3; (3) whether rooms, research and the hull share one pool or have separate ones; (4) the server's reply to an over-cap research start (a mitmproxy capture by the owner or Hermes is fine; never a live call by an agent). Record the answers in this entry's notes before unblocking. Why: the fleet planner (sdk/policy/progression.py) has no overall construction cap, so the server refuses the excess, the outcome is unknown and the scheduler stops (docs/baseline/known-limitations.md 'No construction cap in planning'). The 2026-11-29 probe in advanced-engineering-construction-slots capped BaselineV1 directly with a guessed rule (base 1 + level, shared pool): 66 failures and 4 errors across test_simulation, test_training_workflow_benchmark (make training-benchmark red), test_fleet_execute, test_fleet_dry_run, test_fleet_concurrent, test_daily_scheduler, test_hull_reserve_policy, test_progression_dry_run, test_training_endpoints, test_trial_report_fleet and test_uncertain_spend, because existing fixtures plan several research starts and room upgrades at once at level 0. Work: add the cap as a NEW policy (for example 'construction-cap-v1', the way 'hull-reserve-v1' was added in sdk/policy/progression.py and wired in sdk/fleet/factory.py), so baseline-v1, fleet-v1, hull-reserve-v1, their digests and every existing fixture stay unchanged. It reuses sdk/construction.py with the owner's confirmed table; counts research Researching, rooms Upgrading and a hull upgrade under way against the right pool(s); admits construction actions in the existing priority order up to the free slots and rejects the rest with 'construction slots full (<in_flight>/<capacity>)'; with research data missing it falls back to the confirmed base, never unlimited. Tests in a new tests/test_construction_cap_policy.py (levels 0-3, mixed in-flight work, missing data) plus registry wiring tests. Update docs/baseline/progression-policy.md and known-limitations.md. Prohibitions: no change to existing policies or fixtures, no simulator change, no starbux, no live calls. Stop and report if any existing test must change."
     }
   ]
 }
