@@ -2077,7 +2077,7 @@ class Client(object):
         in_progress = self._constructionsInProgress(researching)
         free = research_slots(level, researching, in_progress)
         if in_progress is not None:
-            logging.info(f"[{self.info['@Name']}] Advanced Engineering Lv{level}: {free} of "
+            logging.info(f"[{self.info['@Name']}] Advanced Engineering level {level}: {free} of "
                          f"{construction_capacity(level)} construction slots free for research ({in_progress} under "
                          "way).")
         return free

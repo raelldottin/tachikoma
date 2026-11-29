@@ -1,9 +1,9 @@
 """Construction slots that the Advanced Engineering research courses unlock: pure rules, no I/O and no clock.
 
-Owner, 2026-11-29: an account has 2 construction slots, and each completed course "Advanced Engineering Lv1",
-"Lv2" and "Lv3" adds one. Room upgrades, research and the ship upgrade share that one pool. When the pool is full,
-the server refuses a further start with "You cannot build or upgrade more rooms. Please wait for other constructions
-to be completed."
+Owner, 2026-11-29: an account has 2 construction slots, and each completed course "Advanced Engineering" (level 1;
+the first course has no "Lv1" suffix), "Advanced Engineering Lv2" and "Advanced Engineering Lv3" adds one. Room
+upgrades, research and the ship upgrade share that one pool. When the pool is full, the server refuses a further
+start with "You cannot build or upgrade more rooms. Please wait for other constructions to be completed."
 
 Records are the parsed XML mappings the client reads: ``ListAllResearchDesigns2`` designs, ``ListAllResearches``
 records and the ``GetShipByUserId`` ``Ship``. In a list of records, entries that are not mappings are ignored; their
@@ -20,7 +20,7 @@ from typing import Any
 
 # Exact @ResearchName of each course -> the Advanced Engineering level it completes. No alias, no case folding.
 ADVANCED_ENGINEERING_COURSES = MappingProxyType({
-    "Advanced Engineering Lv1": 1,
+    "Advanced Engineering": 1,
     "Advanced Engineering Lv2": 2,
     "Advanced Engineering Lv3": 3,
 })
@@ -53,9 +53,10 @@ def _designs_by_id(research_designs: Any) -> dict[Any, Mapping]:
 def advanced_engineering_level(research_designs: Any, researches: Any) -> int:
     """The highest Advanced Engineering course completed, 0 to 3.
 
-    A course counts when a research record of its design is ``Completed`` and the design's @ResearchName is exactly
-    one of ``ADVANCED_ENGINEERING_COURSES``. A missing, non-text or near-miss name (such as "Advanced Engineering" or
-    "Advanced Engineering Lv4") counts as not completed, and so does a record whose design is unknown.
+    A course counts when a research record of its design is ``Completed`` and the design's @ResearchName is exactly one
+    of ``ADVANCED_ENGINEERING_COURSES``. A missing, non-text or near-miss name (such as "Advanced Engineering Lv1",
+    "advanced engineering" or "Advanced Engineering Lv4") counts as not completed, and so does a record whose design is
+    unknown.
     """
     completed = {record.get("@ResearchDesignId") for record in _mappings(researches)
                  if record.get("@ResearchState") == COMPLETED}

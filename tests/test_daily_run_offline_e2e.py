@@ -1198,11 +1198,12 @@ class DailyRunVariantTests(NeedsHealthyBaseline):
 
 
 def world_with_advanced_engineering(shared_cap: int) -> World:
-    """The default world with Advanced Engineering Lv1 and Lv2 completed (4 construction slots, owner 2026-11-29) and
-    the fake's shared construction cap set to ``shared_cap``. Room 105 and the ship upgrade (109) are under way, so
-    2 slots are free and research may use both: Education 101 (10) and Advanced Training (20), never Lv3 (32)."""
+    """The default world with "Advanced Engineering" (level 1) and "Advanced Engineering Lv2" completed (4 construction
+    slots, owner 2026-11-29) and the fake's shared construction cap set to ``shared_cap``. Room 105 and the ship upgrade
+    (109) are under way, so 2 slots are free and research may use both: Education 101 (10) and Advanced Training (20),
+    never Lv3 (32)."""
     world = default_world()
-    world.research_designs += [ResearchDesign("30", "30", "Advanced Engineering Lv1", 500),
+    world.research_designs += [ResearchDesign("30", "30", "Advanced Engineering", 500),
                                ResearchDesign("31", "30", "Advanced Engineering Lv2", 1000),
                                ResearchDesign("32", "30", "Advanced Engineering Lv3", 4000)]
     world.researches += [Research("30"), Research("31")]
@@ -1231,7 +1232,7 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
                                                       "accessToken": T})))
         self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20"])
         self.assertNotIn("32", [e.params.get("researchDesignId") for e in daily.exchanges()])
-        self.assertIn("Advanced Engineering Lv2: 2 of 4 construction slots free for research (2 under way).",
+        self.assertIn("Advanced Engineering level 2: 2 of 4 construction slots free for research (2 under way).",
                       daily.log)
         room = [e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"]
         self.assertEqual([(e.params.get("roomId"), e.error) for e in room], [("104", ROOM_LIMIT_TEXT)])
@@ -1256,7 +1257,7 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
                 if e.path == "/ResearchService/AddResearch"]
         self.assertEqual(adds, [("10", None), ("20", None), ("32", None)])
         self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20", "32"])
-        self.assertIn("Advanced Engineering Lv2: 3 of 4 construction slots free for research (1 under way).",
+        self.assertIn("Advanced Engineering level 2: 3 of 4 construction slots free for research (1 under way).",
                       daily.log)
         assert_protocol_clean(self, daily.fake)
 
@@ -1288,7 +1289,7 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
             "GET /ShipService/GetShipByUserId", "POST /RoomService/CollectAllResources",
             "POST /ResearchService/AddResearch", "POST /RoomService/CollectAllResources",
             "POST /ResearchService/AddResearch"))
-        self.assertIn("Advanced Engineering Lv3: 3 of 5 construction slots free for research (2 under way).",
+        self.assertIn("Advanced Engineering level 3: 3 of 5 construction slots free for research (2 under way).",
                       daily.log)
         self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20"])
         room = [e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"]

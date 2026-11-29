@@ -2,9 +2,9 @@
 """Advanced Engineering construction slots: the pure rules of sdk/construction.py and the daily run's
 Client.upgradeResearches, which fills the research slots they leave free.
 
-Owner, 2026-11-29: an account has 2 construction slots plus one per completed Advanced Engineering course (Lv1-Lv3),
-shared by room upgrades, research and the ship upgrade. All traffic goes to an in-process fake: nothing leaves the
-machine and no real credentials are used.
+Owner, 2026-11-29: an account has 2 construction slots plus one per completed Advanced Engineering course ("Advanced
+Engineering", "Advanced Engineering Lv2", "Advanced Engineering Lv3"), shared by room upgrades, research and the ship
+upgrade. All traffic goes to an in-process fake: nothing leaves the machine and no real credentials are used.
 """
 
 import ast
@@ -48,7 +48,7 @@ def research(did, state="Completed"):
     return {"@ResearchDesignId": did, "@ResearchState": state}
 
 
-AE_DESIGNS = [design("30", "30", "Advanced Engineering Lv1"), design("31", "30", "Advanced Engineering Lv2"),
+AE_DESIGNS = [design("30", "30", "Advanced Engineering"), design("31", "30", "Advanced Engineering Lv2"),
               design("32", "30", "Advanced Engineering Lv3")]
 
 
@@ -63,7 +63,7 @@ class CapacityTableTests(unittest.TestCase):
                 construction_capacity(level)
 
     def test_course_names_map_to_levels_one_to_three(self):
-        self.assertEqual(ADVANCED_ENGINEERING_COURSES, {"Advanced Engineering Lv1": 1, "Advanced Engineering Lv2": 2,
+        self.assertEqual(ADVANCED_ENGINEERING_COURSES, {"Advanced Engineering": 1, "Advanced Engineering Lv2": 2,
                                                         "Advanced Engineering Lv3": 3})
         self.assertIsInstance(ADVANCED_ENGINEERING_COURSES, MappingProxyType)
         with self.assertRaises(TypeError):
@@ -135,8 +135,10 @@ class LevelDetectionTests(unittest.TestCase):
                 self.assertEqual(advanced_engineering_level(AE_DESIGNS[::-1], researches), expected)  # any order
 
     def test_near_miss_names_and_bad_records_read_level_zero(self):
-        for name in ("Advanced Engineering", "Advanced Engineering Lv4", "advanced engineering lv1",
-                     "Advanced Engineering Lv1 ", "XAdvanced Engineering Lv1", None, 1, ["Advanced Engineering Lv1"]):
+        near_misses = ("Advanced Engineering Lv1", "Advanced Engineering Lv4", "advanced engineering",
+                       "Advanced Engineering ", " Advanced Engineering", "XAdvanced Engineering",
+                       "Advanced Engineering Lv", None, 1, ["Advanced Engineering"])
+        for name in near_misses:
             with self.subTest(name=name):
                 designs = [{"@ResearchDesignId": "30", "@RootResearchDesignId": "30", "@ResearchName": name}]
                 self.assertEqual(advanced_engineering_level(designs, [research("30")]), 0)
@@ -155,7 +157,7 @@ class LevelDetectionTests(unittest.TestCase):
 
     def test_regression_the_first_design_of_a_repeated_id_decides_the_level(self):
         # A payload repeating a design id: the first design in payload order is the one read, never a later duplicate.
-        repeated = [design("30", "30", "Advanced Engineering Lv3"), design("30", "30", "Advanced Engineering Lv1")]
+        repeated = [design("30", "30", "Advanced Engineering Lv3"), design("30", "30", "Advanced Engineering")]
         self.assertEqual(advanced_engineering_level(repeated, [research("30")]), 3)
         self.assertEqual(advanced_engineering_level(repeated[::-1], [research("30")]), 1)
         named = [d["@ResearchName"] for d in researching_designs(repeated, [research("30", "Researching")])]
@@ -484,7 +486,7 @@ class LevelZeroTests(unittest.TestCase):
                                            (True, [add("1")])),
             "no designs": ([], [], {}, (True, [])),
             "completed course skipped": ([*LINES], [research("1"), research("10")], {}, (True, [add("2")])),
-            "near-miss name": ([*LINES, design("30", "30", "Advanced Engineering")], [research("30")], {},
+            "near-miss name": ([*LINES, design("30", "30", "Advanced Engineering Lv1")], [research("30")], {},
                                (True, [add("1")])),
             "completed then researching record": ([*LINES], [research("1"), research("1", "Researching")], {},
                                                   (True, [add("2")])),
@@ -529,7 +531,7 @@ class AdvancedEngineeringTests(unittest.TestCase):
         result, log, text = run_step(server)
         self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("1"), COLLECT, add("10")]))
         self.assertEqual(server.researching(), ["1", "10"])
-        self.assertIn("[SyntheticCaptain] Advanced Engineering Lv1: 2 of 3 construction slots free for research "
+        self.assertIn("[SyntheticCaptain] Advanced Engineering level 1: 2 of 3 construction slots free for research "
                       "(0 under way).", text)
         self.assertIn("[SyntheticCaptain] Beginning research for Education 101", text)
 
@@ -555,13 +557,13 @@ class AdvancedEngineeringTests(unittest.TestCase):
         server = server_at(LV2, [research("1", "Researching")], rooms=two_rooms, shared_cap=4)  # 3 under way: 1 start
         result, log, text = run_step(server)
         self.assertEqual((result, log, server.researching()), (True, [*LISTS, SHIP, COLLECT, add("10")], ["1", "10"]))
-        self.assertIn("INFO:root:[SyntheticCaptain] Advanced Engineering Lv2: 1 of 4 construction slots free for "
+        self.assertIn("INFO:root:[SyntheticCaptain] Advanced Engineering level 2: 1 of 4 construction slots free for "
                       "research (3 under way).", text)
         server = server_at(LV3, [research("1", "Researching")], rooms=two_rooms[:1], hull="109", shared_cap=5)
         result, log, text = run_step(server)  # 5 slots, 1 research + 1 room + the ship upgrade: 2 starts
         self.assertEqual((result, log), (True, [*LISTS, SHIP, COLLECT, add("10"), COLLECT, add("20")]))
         self.assertEqual(server.researching(), ["1", "10", "20"])
-        self.assertIn("INFO:root:[SyntheticCaptain] Advanced Engineering Lv3: 2 of 5 construction slots free for "
+        self.assertIn("INFO:root:[SyntheticCaptain] Advanced Engineering level 3: 2 of 5 construction slots free for "
                       "research (3 under way).", text)
 
     def test_regression_next_course_of_a_researching_line_is_not_started(self):
@@ -674,7 +676,7 @@ class AdvancedEngineeringTests(unittest.TestCase):
     def test_a_failed_ship_read_falls_back_to_one_start(self):
         for level in (LV1, LV3):
             for reply in ("error", "raise", "unavailable", "malformed"):
-                with self.subTest(level=len(level), reply=reply):  # 2 (Lv1) or 4 (Lv3) starts had the ship been read
+                with self.subTest(level=len(level), reply=reply):  # 2 or 4 starts had the ship been read
                     server = server_at(level, ship_reply=reply)
                     result, log, text = run_step(server)
                     self.assertEqual((result, log, server.researching()),
@@ -716,7 +718,7 @@ class AdvancedEngineeringTests(unittest.TestCase):
                 server = server_at(level, [research(did, "Researching") for did in running], rooms=NOT_UPGRADING)
                 result, log, text = run_step(server)
                 self.assertEqual((result, log, server.researching()), (True, [*LISTS, COLLECT], running))
-                self.assertNotIn("Advanced Engineering Lv", text)
+                self.assertNotIn("construction slots free for research", text)
                 names = [d["@ResearchName"] for did in running for d in LINES if d["@ResearchDesignId"] == did]
                 self.assertEqual([line for line in text.splitlines() if "currently being researched" in line],
                                  [f"INFO:root:[SyntheticCaptain] {name} is currently being researched." for name in names])
@@ -754,8 +756,10 @@ class DocsTests(unittest.TestCase):
         bullet = self.bullet("README.template")
         self.assertEqual(self.bullet("README.md"), bullet)
         top = max(ADVANCED_ENGINEERING_COURSES.values())
-        self.assertIn(f"{CONSTRUCTION_SLOTS[0]} slots plus one per completed Advanced Engineering course "
-                      f"(Lv1-Lv{top})", bullet)
+        ordered = sorted(ADVANCED_ENGINEERING_COURSES, key=ADVANCED_ENGINEERING_COURSES.get)
+        courses = ", ".join(f'"{name}"' for name in ordered)
+        self.assertIn(f"{CONSTRUCTION_SLOTS[0]} slots plus one per completed Advanced Engineering course ({courses})",
+                      bullet)
         self.assertEqual(CONSTRUCTION_SLOTS, tuple(CONSTRUCTION_SLOTS[0] + level for level in range(top + 1)))
 
     def test_policy_doc_states_the_owner_facts_the_code_applies(self):

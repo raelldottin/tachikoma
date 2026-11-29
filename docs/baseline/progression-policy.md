@@ -29,13 +29,13 @@ Rules applied to every candidate:
 
 The owner confirmed these facts on 2026-11-29:
 
-- An account has 2 construction slots. Each completed research course "Advanced Engineering Lv1", "Lv2" and "Lv3" adds one, so the account has 2 to 5 slots.
+- An account has 2 construction slots. Each completed research course "Advanced Engineering" (level 1), "Advanced Engineering Lv2" (level 2) and "Advanced Engineering Lv3" (level 3) adds one, so the account has 2 to 5 slots.
 - Upgrading rooms, research in progress and the ship upgrade share that one pool.
 - When the pool is full, the server refuses a start with "You cannot build or upgrade more rooms. Please wait for other constructions to be completed."
 
 `Client.upgradeResearches` applies them through `sdk/construction.py`, which is pure (no I/O, no clock):
 
-- **Level.** The level is the highest course whose research record is `Completed` and whose design's `@ResearchName` matches one of the three names exactly. There is no alias: "Advanced Engineering", "Advanced Engineering Lv4" or a different case reads as not completed.
+- **Level.** The level is the highest course whose research record is `Completed` and whose design's `@ResearchName` matches one of the three names exactly. There is no alias: "Advanced Engineering Lv1", "Advanced Engineering Lv4", extra spaces or a different case reads as not completed.
 - **Counting.** Research in progress counts the `Researching` records of known designs. From level 1, one `GetShipByUserId` read adds each room whose `@RoomStatus` is `Upgrading`, plus 1 when `@UpgradeShipDesignId` names a hull (not empty and not `"0"`).
 - **Rule.** Research starts allowed = `max(0, min(capacity - in progress, (capacity - 1) - research in progress))`. Research never holds the last slot, which stays for room or ship work, because `run.py` runs `upgradeRooms` after `upgradeResearches`. Rooms and a ship upgrade already under way count against the pool, so they may hold that slot themselves, and then `upgradeRooms` meets a full pool.
 - **Level 0** reads no ship. The rule is then one start when no research runs and none otherwise, so the requests are exactly those of the daily run before this change.
@@ -45,7 +45,7 @@ The owner confirmed these facts on 2026-11-29:
 
 Known follow-up: at level 0 the rooms and the ship upgrade are not counted. With both slots busy, the first start is refused and the step returns False, as it did before.
 
-Open owner question: the live first course may be named plain "Advanced Engineering", as "Advanced Training" has no "Lv1". The exact match would then read level 0, which under-fills the slots but never over-starts.
+Course names (owner, 2026-11-29): the first course is named plain "Advanced Engineering", with no "Lv1" suffix, like "Advanced Training". The later courses are "Advanced Engineering Lv2" and "Advanced Engineering Lv3".
 
 ## hull-reserve-v1 (experimental)
 
