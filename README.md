@@ -80,6 +80,7 @@ branch-protection setup.
 
 - Automated collection of resources and rewards.
 - Crew and room upgrades management.
+- Research in every construction slot left free: 2 slots plus one per completed Advanced Engineering course (Lv1-Lv3), shared with room and ship upgrades, one slot always kept for them, one course per research line (see [docs/baseline/progression-policy.md](docs/baseline/progression-policy.md#construction-slots-daily-run)).
 - Boost-gauge speedups for research, room upgrades and ship upgrades, one per run.
 - Marketplace and messages handling.
 - Optional email logging for monitoring script activities.

@@ -4,7 +4,6 @@ import urllib.parse
 import re
 import time
 import datetime
-import collections
 import xmltodict
 import requests
 import random
@@ -26,6 +25,14 @@ from .redaction import redact_secrets, safe_log_message  # noqa: F401
 from .execution.training import run_training
 from .training.parse import parse_research_family_levels, research_course
 from .boost import plan_boost_gauge
+from .construction import (
+    advanced_engineering_level,
+    construction_capacity,
+    constructions_in_progress,
+    research_candidates,
+    research_free_slots,
+    researching_designs,
+)
 
 
 def lowercase_urlencode(params: dict) -> str:
@@ -2001,67 +2008,88 @@ class Client(object):
         return None
 
     def upgradeResearches(self):
+        """Start research in the construction slots left free, one course per research line (sdk/construction.py).
+
+        Owner, 2026-11-29: 2 slots plus one per completed Advanced Engineering course, shared with room upgrades and
+        the ship upgrade. One slot is always left for the room and ship work run.py starts after this step. At level 0
+        the ship is not read: one start when no research runs, none otherwise. From level 1 one ship read counts the
+        upgrading rooms and the ship upgrade; when it fails, the level-0 rule applies. A line with a course in progress
+        is skipped. Every start keeps the strict gas < gasTotal rule (RS1, pinned) with the gas already spent this step
+        deducted; resources are collected between starts only, never after the last. A refusal after a start means
+        the slots are full (True); a refusal of the first attempt returns False. Never spends starbux.
+        """
         self.listAllResearches()
         self.listAllResearchDesigns2()
-
-        upgradeList = []
-        rootDesigns = collections.defaultdict(list)
-        designExceptionList = []
-        rootDesignExceptionList = []
-        researchingFlag = False
 
         try:
             all_researches = _extract_collection(getattr(self, "allResearches", None), "Research")
             all_research_designs = _extract_collection(getattr(self, "allResearchDesigns", None), "ResearchDesign")
 
-            for research in all_researches:
-                for design in all_research_designs:
-                    if (
-                        research.get("@ResearchDesignId") == design.get("@ResearchDesignId")
-                        and design.get("@ResearchDesignId") not in designExceptionList
-                    ):
-                        if research.get("@ResearchState") == "Researching":
-                            logging.info(
-                                f"[{self.info['@Name']}] {''.join(design.get('@ResearchName', ''))} is currently being researched."
-                            )
-                            researchingFlag = True
-                        designExceptionList.append(design.get("@ResearchDesignId"))
-            for design in all_research_designs:
-                if (
-                    design.get("@ResearchDesignId") not in designExceptionList
-                    and design.get("@RootResearchDesignId") not in rootDesignExceptionList
-                ):
-                    rootDesigns[design.get("@RootResearchDesignId")].append(design)
-                    upgradeList.append(
-                        [
-                            design.get("@ResearchDesignId"),
-                            design.get("@GasCost", "0"),
-                            design.get("@StarbuxCost", "0"),
-                            design.get("@ResearchName", ""),
-                        ]
-                    )
-                    rootDesignExceptionList.append(design.get("@RootResearchDesignId"))
+            researching = researching_designs(all_research_designs, all_researches)
+            for design in researching:
+                logging.info(
+                    f"[{self.info['@Name']}] {''.join(design.get('@ResearchName', ''))} is currently being researched."
+                )
+            free = self._freeResearchSlots(all_research_designs, all_researches, len(researching))
+            candidates = research_candidates(all_research_designs, all_researches)
             self.collectAllResources()
-            if not researchingFlag:
-                for researchItem in upgradeList:
-                    if int(researchItem[1]) > 0 and int(researchItem[1]) < int(
-                        self.gasTotal
-                    ):
-                        res = self.addResearch(researchItem[0])
-                        if res is True:
-                            logging.info(
-                                f"[{self.info['@Name']}] Beginning research for {researchItem[3]}"
-                            )
-                            researchingFlag = True
-                            break
-                        elif res == "LAB_UPGRADE_REQUIRED":
-                            continue
-                        else:
-                            return False
+            started, spent, collected = 0, 0, True
+            for design in candidates:
+                if started >= free:
+                    break
+                cost = int(design.get("@GasCost", "0"))
+                if not 0 < cost < int(self.gasTotal) - spent:
+                    continue
+                if not collected:
+                    collected = True
+                    if self.collectAllResources():
+                        spent = 0  # gasTotal is fresh; a failed collect keeps the stale total and what was spent
+                    if not 0 < cost < int(self.gasTotal) - spent:
+                        continue
+                res = self.addResearch(design.get("@ResearchDesignId"))
+                if res is True:
+                    logging.info(f"[{self.info['@Name']}] Beginning research for {design.get('@ResearchName', '')}")
+                    started, spent, collected = started + 1, spent + cost, False
+                elif res == "LAB_UPGRADE_REQUIRED":
+                    continue
+                elif started:
+                    logging.info(f"[{self.info['@Name']}] The construction slots are full: {started} research "
+                                 "started this run.")
+                    break
+                else:
+                    return False
             return True
         except Exception:
             logging.exception("Unable to upgrade research.", exc_info=True)
             return False
+
+    def _freeResearchSlots(self, research_designs, researches, researching):
+        """Research starts allowed now (``sdk.construction.research_free_slots``); reads the ship only from level 1."""
+        level = advanced_engineering_level(research_designs, researches)
+        capacity = construction_capacity(level)
+        upper = research_free_slots(capacity, researching, researching)
+        if level == 0 or upper == 0:
+            return upper
+        in_progress = self._constructionsInProgress(researching)
+        if in_progress is None:
+            return research_free_slots(construction_capacity(0), researching, researching)
+        free = research_free_slots(capacity, in_progress, researching)
+        logging.info(f"[{self.info['@Name']}] Advanced Engineering Lv{level}: {free} of {capacity} construction slots "
+                     f"free for research ({in_progress} under way).")
+        return free
+
+    def _constructionsInProgress(self, researching):
+        """Rooms, research and the ship upgrade under way, from one ship read; None when the ship is not read."""
+        try:
+            ship = self._shipRecord() if self.getShipByUserId() else None
+        except Exception as e:
+            logging.warning(f"[{self.info['@Name']}] Advanced Engineering: ship not read: {redact_secrets(str(e))}; "
+                            "at most one research starts.")
+            return None
+        if ship is None:
+            logging.warning(f"[{self.info['@Name']}] Advanced Engineering: ship not read; at most one research starts.")
+            return None
+        return constructions_in_progress(ship, researching)
 
     def _researchLevels(self):
         """Research family (line) -> highest completed course, by ``sdk.training.parse``'s contract.

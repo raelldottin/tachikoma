@@ -1507,7 +1507,10 @@ class FakePss:
             raise _Reject(f"Room {room.id} cannot be upgraded to {target.id}")
         if room.status == "Upgrading":
             raise _Reject("Room is already upgrading")
-        if sum(r.status == "Upgrading" for r in state.rooms) >= state.max_concurrent_upgrades:
+        if state.shared_construction_cap is not None:
+            if self._constructions_in_progress() >= state.shared_construction_cap:
+                raise _Reject(ROOM_LIMIT_TEXT)
+        elif sum(r.status == "Upgrading" for r in state.rooms) >= state.max_concurrent_upgrades:
             raise _Reject(ROOM_LIMIT_TEXT)
         kind, cost = parse_price(target.price)  # ValueError (a misconfigured world): a fake error, never free
         wallet, field = (state.account, "credits") if kind == "starbux" else (state.resources, kind)
@@ -1517,6 +1520,13 @@ class FakePss:
         room.status, room.pending_design_id = "Upgrading", target.id
         return envelope("RoomService", "UpgradeRoom", el("Room", self._room_attrs(room)))
 
+    def _constructions_in_progress(self) -> int:
+        """Constructions using a shared slot (World.shared_construction_cap): upgrading rooms, research in progress
+        and the ship upgrade."""
+        state = self.state
+        return (sum(r.status == "Upgrading" for r in state.rooms) + sum(r.state == "Researching" for r in state.researches)
+                + (state.ship.upgrade_design_id not in ("", "0", None)))
+
     def _h_add_research(self, p: dict) -> str:
         state = self.state
         try:
@@ -1525,8 +1535,11 @@ class FakePss:
             raise _Reject(f"Research design {p.get('researchDesignId')!r} not found", violation=True) from None
         if any(r.design_id == design.id for r in state.researches):
             raise _Reject("Research already done")
-        if any(r.state == "Researching" for r in state.researches):
-            raise _Reject("Another research is in progress")
+        if state.shared_construction_cap is None:
+            if any(r.state == "Researching" for r in state.researches):
+                raise _Reject("Another research is in progress")
+        elif self._constructions_in_progress() >= state.shared_construction_cap:
+            raise _Reject(ROOM_LIMIT_TEXT)
         if design.gas_cost > state.resources.gas:
             raise _Reject("Not enough gas")
         state.resources.gas -= design.gas_cost
