@@ -11,6 +11,7 @@ import ast
 import collections
 import itertools
 import logging
+import os
 import re
 import unittest
 from pathlib import Path
@@ -35,7 +36,7 @@ from sdk.construction import (
 from sdk.device import Device
 from tests.synthetic_fixtures import SYNTHETIC_ACCESS_TOKEN
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(os.path.abspath(__file__)).parents[1]
 
 
 def design(did, root, name, gas="1000", starbux="0"):
