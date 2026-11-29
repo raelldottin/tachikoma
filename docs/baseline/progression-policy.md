@@ -6,7 +6,7 @@
 
 `baseline-v1` reproduces `run.py`'s current daily order as far as the catalog can express it. That gives automated runs today's behaviour as their comparison baseline, not an invented strategy.
 
-1. **Research** (`Client.upgradeResearches`): for each research line (`@RootResearchDesignId`), the first design that is neither researching nor completed. A line with research already in progress is skipped. Starbux-priced research is rejected unless `allow_starbux_spend=True`.
+1. **Research** (`Client.upgradeResearches`): for each research line (`@RootResearchDesignId`), the first design that is neither researching nor completed. A line with research already in progress is skipped. Starbux-priced research is rejected unless `allow_starbux_spend=True`. The plan still holds at most one research per line and counts no construction slots, while the daily run now fills the slots that Advanced Engineering frees (see [Construction slots (daily run)](#construction-slots-daily-run)). The queued slice `advanced-engineering-planner-cap` brings that cap to the planner.
 2. **Room upgrades** (`Client.upgradeRooms`): each room whose design has an upgrade (`@UpgradeFromRoomDesignId`) and is not already upgrading. Every admitted upgrade is followed by `collect_all_resources`, as `upgradeRooms` collects after each request.
 3. **Daily reward** (`collect_daily_reward`).
 
@@ -22,8 +22,30 @@ Rules applied to every candidate:
 
 - **Training is not modelled by baseline-v1** (nor by fleet-v1 and hull-reserve-v1, which build on it). Every such plan carries an `add_training` rejection saying so. [training-v1](#training-v1) models it.
 - **Spend is deducted cumulatively.** `run.py` re-checks its last collected totals, while baseline-v1 subtracts planned spend, so it is slightly more conservative within one plan.
-- **No concurrency cap.** As in `run.py`, the server's concurrent-construction limit is discovered at execution time; the R2 scheduler stops on it.
+- **No concurrency cap in the plan.** The server's concurrent-construction limit is discovered at execution time; the R2 scheduler stops on it. The daily run's research step counts construction slots before it starts research: see [Construction slots (daily run)](#construction-slots-daily-run).
 - Steps outside the catalog (flying starbux, task rewards, mining drones, market and messages, crew upgrades) are not part of the plan.
+
+## Construction slots (daily run)
+
+The owner confirmed these facts on 2026-11-29:
+
+- An account has 2 construction slots. Each completed research course "Advanced Engineering" (level 1), "Advanced Engineering Lv2" (level 2) and "Advanced Engineering Lv3" (level 3) adds one, so the account has 2 to 5 slots.
+- Upgrading rooms, research in progress and the ship upgrade share that one pool.
+- When the pool is full, the server refuses a start with "You cannot build or upgrade more rooms. Please wait for other constructions to be completed."
+
+`Client.upgradeResearches` applies them through `sdk/construction.py`, which is pure (no I/O, no clock):
+
+- **Level.** The level is the highest course whose research record is `Completed` and whose design's `@ResearchName` matches one of the three names exactly. There is no alias: "Advanced Engineering Lv1", "Advanced Engineering Lv4", extra spaces or a different case reads as not completed.
+- **Counting.** Research in progress counts the `Researching` records of known designs. From level 1, one `GetShipByUserId` read adds each room whose `@RoomStatus` is `Upgrading`, plus 1 when `@UpgradeShipDesignId` names a hull (not empty and not `"0"`).
+- **Rule.** Research starts allowed = `max(0, min(capacity - in progress, (capacity - 1) - research in progress))`. Research never holds the last slot, which stays for room or ship work, because `run.py` runs `upgradeRooms` after `upgradeResearches`. Rooms and a ship upgrade already under way count against the pool, so they may hold that slot themselves, and then `upgradeRooms` meets a full pool.
+- **Level 0** reads no ship. The rule is then one start when no research runs and none otherwise, so the requests are exactly those of the daily run before this change.
+- **Ship read failure.** When the ship read fails at level 1 or above, the level-0 rule applies and a warning is logged. The ship is not read when research alone already fills its slots, nor when no research line offers a course.
+- **Starts.** Each research line offers one design, its first without a research record, and a line with a course in progress offers none. Every start keeps the strict `gas < gasTotal` rule (RS1), with the gas already spent this step deducted. Resources are collected once before the first start, as before, and then only between starts, when the gas left after the starts so far still affords the next course; never after the last start. Starbux are never spent.
+- **Refusal.** A lab-upgrade refusal uses no slot and no collect: research moves on to the next line, before or after a start. Any other refusal after at least one start (a full pool, too little gas or a failed request) stops research for the run and the step succeeds; the log reads "Research start refused after N start(s); stopping research for this run." and does not claim the slots are full. A refusal of the first attempt fails the step, as before.
+
+Known follow-up: at level 0 the rooms and the ship upgrade are not counted. With both slots busy, the first start is refused and the step returns False, as it did before.
+
+Course names (owner, 2026-11-29): the first course is named plain "Advanced Engineering", with no "Lv1" suffix, like "Advanced Training". The later courses are "Advanced Engineering Lv2" and "Advanced Engineering Lv3".
 
 ## hull-reserve-v1 (experimental)
 

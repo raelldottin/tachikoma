@@ -80,11 +80,13 @@ import requests
 
 import run
 from sdk.client import Client
-from tests.fakes.pss_server import HOST_UTC, HOST_UTC_MINUS_5, HOST_UTC_PLUS_9, Exchange, FakePss
+from tests.fakes.pss_server import HOST_UTC, HOST_UTC_MINUS_5, HOST_UTC_PLUS_9, ROOM_LIMIT_TEXT, Exchange, FakePss
 from tests.fakes.state import (
     FAKE_EPOCH,
     FAKE_PASSWORD,
     Marker,
+    Research,
+    ResearchDesign,
     World,
     default_world,
     minimal_world,
@@ -445,7 +447,7 @@ EXPECTED_STEP_PATHS = {  # manageTraining is owned by EXPECTED_TRAINING_PATHS
                           "GET /ResearchService/ListAllResearchDesigns2",
                           "POST /RoomService/CollectAllResources",
                           # design 10 only: design 2 costs 50000 > 40000 gas, and design 20 (3000) is affordable but
-                          # upgradeResearches stops after its first start
+                          # Advanced Engineering level 0 leaves one free research slot (no ship read at level 0)
                           "POST /ResearchService/AddResearch"),
     "upgradeRooms": ("GET /RoomService/ListRoomDesigns2",
                      "GET /ShipService/GetShipByUserId",  # pass 1
@@ -1193,6 +1195,126 @@ class DailyRunVariantTests(NeedsHealthyBaseline):
         world = default_world()
         world.account.last_heartbeat = FAKE_EPOCH - datetime.timedelta(days=1, minutes=5)
         self.assertEqual(run_daily(FakePss(world)).paths_by_step()["heartbeat"], ("POST /UserService/HeartBeat4",))
+
+
+def world_with_advanced_engineering(shared_cap: int) -> World:
+    """The default world with "Advanced Engineering" (level 1) and "Advanced Engineering Lv2" completed (4 construction
+    slots, owner 2026-11-29) and the fake's shared construction cap set to ``shared_cap``. Room 105 and the ship upgrade
+    (109) are under way, so 2 slots are free and research may use both: Education 101 (10) and Advanced Training (20),
+    never Lv3 (32)."""
+    world = default_world()
+    world.research_designs += [ResearchDesign("30", "30", "Advanced Engineering", 500),
+                               ResearchDesign("31", "30", "Advanced Engineering Lv2", 1000),
+                               ResearchDesign("32", "30", "Advanced Engineering Lv3", 4000)]
+    world.researches += [Research("30"), Research("31")]
+    world.shared_construction_cap = shared_cap
+    return world
+
+
+class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
+    """The daily run fills the research slots Advanced Engineering leaves free and stops at the server's refusal."""
+
+    def test_level_two_fills_its_free_research_slots_and_the_room_step_meets_the_full_pool(self):
+        world = world_with_advanced_engineering(4)
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(daily.paths_by_step()["upgradeResearches"], (
+            "GET /ResearchService/ListAllResearches", "GET /ResearchService/ListAllResearchDesigns2",
+            "GET /ShipService/GetShipByUserId", "POST /RoomService/CollectAllResources",
+            "POST /ResearchService/AddResearch", "POST /RoomService/CollectAllResources",
+            "POST /ResearchService/AddResearch"))
+        self.assertEqual(daily.mutations_by_step()["upgradeResearches"], (
+            COLLECT,
+            ("POST", "/ResearchService/AddResearch", {"researchDesignId": "10", "researchStartDate": N,
+                                                      "accessToken": T}),
+            COLLECT,
+            ("POST", "/ResearchService/AddResearch", {"researchDesignId": "20", "researchStartDate": N,
+                                                      "accessToken": T})))
+        self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20"])
+        self.assertNotIn("32", [e.params.get("researchDesignId") for e in daily.exchanges()])
+        self.assertIn("Advanced Engineering level 2: 2 of 4 construction slots free for research (2 under way).",
+                      daily.log)
+        room = [e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"]
+        self.assertEqual([(e.params.get("roomId"), e.error) for e in room], [("104", ROOM_LIMIT_TEXT)])
+        self.assertEqual(world.room("104").status, "Normal")
+        # The refused upgrade costs nothing: the totals match a run where room 104's upgrade is never affordable.
+        control = world_with_advanced_engineering(4)
+        control.room_design("51").price = "mineral:999999"
+        self.assertEqual(run_daily(FakePss(control)).code, 0)
+        self.assertEqual((world.resources.mineral, world.resources.gas),
+                         (control.resources.mineral, control.resources.gas))
+        self.assertNotIn("upgradeRooms failed", daily.log)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_regression_a_ship_upgrade_id_of_zero_holds_no_slot_in_the_shared_pool(self):
+        # "0" means no ship upgrade on both sides (client and fake): with only room 105 under way, level 2 leaves 3
+        # research slots, and the fourth construction slot stays for room work.
+        world = world_with_advanced_engineering(4)
+        world.ship.upgrade_design_id = "0"
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        adds = [(e.params.get("researchDesignId"), e.error) for e in daily.by_step()["upgradeResearches"]
+                if e.path == "/ResearchService/AddResearch"]
+        self.assertEqual(adds, [("10", None), ("20", None), ("32", None)])
+        self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20", "32"])
+        self.assertIn("Advanced Engineering level 2: 3 of 4 construction slots free for research (1 under way).",
+                      daily.log)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_a_refusal_after_the_first_start_is_the_cap_and_not_a_failure(self):
+        world = world_with_advanced_engineering(3)
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        adds = [(e.params.get("researchDesignId"), e.error) for e in daily.by_step()["upgradeResearches"]
+                if e.path == "/ResearchService/AddResearch"]
+        self.assertEqual(adds, [("10", None), ("20", ROOM_LIMIT_TEXT)])
+        self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10"])
+        # The refused start costs nothing: only design 10 (2000) is charged, and no other step of the run spends gas.
+        self.assertEqual(world.resources.gas, 40000 - 2000)
+        self.assertNotIn("upgradeResearches failed", daily.log)
+        self.assertNotIn("Unable to upgrade research", daily.log)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_level_three_leaves_a_slot_the_room_step_uses_while_the_shared_cap_replaces_the_room_limit(self):
+        # Level 3 (5 slots): room 105 and the ship upgrade are under way, research takes 10 and 20 (the only
+        # affordable lines), and the fifth slot stays for room 104. The shared cap replaces max_concurrent_upgrades,
+        # so a limit of 1 upgrading room does not refuse it.
+        world = world_with_advanced_engineering(5)
+        world.researches.append(Research("32"))
+        world.max_concurrent_upgrades = 1
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(daily.paths_by_step()["upgradeResearches"], (
+            "GET /ResearchService/ListAllResearches", "GET /ResearchService/ListAllResearchDesigns2",
+            "GET /ShipService/GetShipByUserId", "POST /RoomService/CollectAllResources",
+            "POST /ResearchService/AddResearch", "POST /RoomService/CollectAllResources",
+            "POST /ResearchService/AddResearch"))
+        self.assertIn("Advanced Engineering level 3: 3 of 5 construction slots free for research (2 under way).",
+                      daily.log)
+        self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["10", "20"])
+        room = [e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"]
+        self.assertEqual([(e.params.get("roomId"), e.error) for e in room], [("104", None)])
+        self.assertEqual((world.room("104").status, world.room("104").pending_design_id), ("Upgrading", "51"))
+        assert_protocol_clean(self, daily.fake)
+
+    def test_regression_the_room_step_reads_the_gas_total_of_the_last_collect_between_research_starts(self):
+        # run.py's upgradeRooms decides its first pass on the totals upgradeResearches' last collect left. At level 3
+        # that collect comes between the two starts: 40000 - 2000 (design 10) = 38000, while the first collect read
+        # 40000. Gas Storage Lv2 priced 38001 is then unaffordable and never requested (the fake would refuse it: only
+        # 35000 is left after design 20). Mineral Storage Lv2 is priced out so no earlier upgrade's collect refreshes
+        # the totals first.
+        world = world_with_advanced_engineering(5)
+        world.researches.append(Research("32"))
+        world.room("105").status, world.room("105").pending_design_id = "Normal", None
+        world.room_design("51").price = "mineral:999999"
+        world.room_design("61").price = "gas:38001"
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual([e.params.get("researchDesignId") for e in daily.by_step()["upgradeResearches"]
+                          if e.path == "/ResearchService/AddResearch"], ["10", "20"])
+        self.assertEqual([e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"], [])
+        self.assertEqual((world.room("105").status, world.resources.gas), ("Normal", 35000))
+        assert_protocol_clean(self, daily.fake)
 
 
 def world_without_affordable_research(gas: int):

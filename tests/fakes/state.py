@@ -324,11 +324,16 @@ class World:
     # - concurrent_sessions: a login keeps the account's earlier tokens valid. Off (the default), each login revokes
     #   them, as the live server's single session does; two overlapping dispatches of one account then break each
     #   other's session in an order only thread timing decides.
+    # - shared_construction_cap: one pool of construction slots (owner, 2026-11-29: 2 plus one per completed Advanced
+    #   Engineering course) for upgrading rooms, research and the ship upgrade. UpgradeRoom2 and AddResearch refuse a
+    #   start with ROOM_LIMIT_TEXT once that many are under way; AddResearch's one-research rule and
+    #   max_concurrent_upgrades then no longer apply. None (the default): those two rules, as before.
     typed_resource_items: bool = False
     strict_training_rules: bool = False
     ship_omits_researches: bool = False
     prestige_recipes: list[tuple[str, str, str]] = field(default_factory=list)
     concurrent_sessions: bool = False
+    shared_construction_cap: int | None = None
 
     def character(self, cid: str) -> Character:
         return _find(self.characters, cid, "character")
@@ -513,8 +518,9 @@ DEFAULT_ROOMS = (
 # (tests/fixtures/training/live_research_designs.xml): "<line> <course>" training courses and an unnumbered root.
 # The default world has completed Fitness 101-201 (DEFAULT_COMPLETED_RESEARCH), so the strategy's 101 and 201 gates
 # are open and its 203 gate is not. The next Fitness course (202) costs 50000, more than the world's gas. Two roots
-# are affordable (10 and 20), and 20 comes after 10: upgradeResearches must stop after its first successful
-# AddResearch, so a second start would be visible (and rejected by the fake).
+# are affordable (10 and 20), and 20 comes after 10: Advanced Engineering level 0 leaves one free research slot, so
+# upgradeResearches must stop after its first successful AddResearch and a second start would be visible (and
+# rejected by the fake).
 DEFAULT_RESEARCH_DESIGNS = (
     ("1", "1", "Fitness 101", 1000),
     ("2", "1", "Fitness 102", 4000),
