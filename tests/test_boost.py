@@ -336,5 +336,124 @@ class SpeedUpBoostGaugeTests(ClientCase):
                 self.assertEqual(self.sent(request), [(SHIP_READ_URL, "GET")])
 
 
+BOOST_TEXT = "Boost amount has to be at least 5 minutes."
+
+
+def live_boost(element, service=None):
+    """The live errorCode 100 refusal (owner, 2026-11-29), unwrapped as quoted, or inside its service element."""
+    body = f'<{element} errorCode="100" errorMessage="{BOOST_TEXT}"/>'
+    return reply(f"<{service}>{body}</{service}>" if service else body)
+
+
+RESEARCH_TOO_LOW = live_boost("SpeedUpResearchUsingBoostGauge")
+ROOM_TOO_LOW = live_boost("SpeedUpRoomConstructionUsingBoostGauge")
+SHIP_TOO_LOW = live_boost("SpeedUpShipConstructionUsingBoostGauge", "ShipService")
+EVERY_CANDIDATE = [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST"), (ROOM_URL.format("106"), "POST"),
+                   (SHIP_URL, "POST")]
+
+
+class BoostAmountRefusalTests(ClientCase):
+    """An errorCode 100 'Boost amount has to be at least 5 minutes.' reply ends the boost for the rest of the run."""
+
+    def use_ship(self, xml):
+        self.client.shipByUserId = xmltodict.parse(xml)
+
+    def test_a_code_100_refusal_ends_the_boost_for_the_run(self):
+        self.use_ship(ALL_UNDER_WAY)
+        request = self.serve(RESEARCH_TOO_LOW, SUCCESS, SUCCESS, SUCCESS)
+        self.assertIsNone(self.client.speedUpBoostGauge())
+        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST")])
+        self.assertIs(self.client.boostGaugeRefused, True)
+
+    def test_ordinary_failures_move_on_until_a_code_100_refusal(self):
+        self.use_ship(ALL_UNDER_WAY)
+        request = self.serve(REFUSED, ROOM_TOO_LOW, SUCCESS, SUCCESS)
+        self.assertIsNone(self.client.speedUpBoostGauge())
+        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST")])
+
+    def test_a_code_100_refusal_from_the_ship_endpoint_stops_too(self):
+        self.use_ship(ship_xml("<Rooms/><Researches/>", upgrade="109"))
+        request = self.serve(SHIP_TOO_LOW, SUCCESS)
+        self.assertIsNone(self.client.speedUpBoostGauge())
+        self.assertIs(self.client.boostGaugeRefused, True)
+        self.assertIsNone(self.client.speedUpBoostGauge())
+        self.assertEqual(self.sent(request), [(SHIP_URL, "POST")])
+
+    def test_a_later_call_in_the_same_run_sends_nothing(self):
+        self.use_ship(ALL_UNDER_WAY)
+        request = self.serve(RESEARCH_TOO_LOW, reply(ALL_UNDER_WAY), SUCCESS)
+        self.client.speedUpBoostGauge()
+        self.client.__dict__.pop("shipByUserId", None)
+        self.assertIsNone(self.client.speedUpBoostGauge())
+        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST")])
+
+    def test_other_boost_failures_still_try_every_candidate(self):
+        rows = (reply(f'<SpeedUpResearchUsingBoostGauge errorCode="1" errorMessage="{BOOST_TEXT}"/>'),
+                reply('<SpeedUpResearchUsingBoostGauge errorCode="100" errorMessage="Not enough boost"/>'),
+                reply('<SpeedUpResearchUsingBoostGauge errorCode="100" '
+                      'errorMessage="Boost amount has to be at least 5 minutes"/>'),
+                reply(f'<SpeedUpResearchUsingBoostGauge errorMessage="{BOOST_TEXT}"/>'),
+                REFUSED)
+        for answer in rows:
+            with self.subTest(answer=answer.text), self.serving(answer, answer, answer, answer) as request:
+                self.use_ship(ALL_UNDER_WAY)
+                self.assertIsNone(self.client.speedUpBoostGauge())
+                self.assertEqual(self.sent(request), EVERY_CANDIDATE)
+                self.assertIs(self.client.boostGaugeRefused, False)
+
+    def test_the_endpoint_methods_keep_their_false_contract_on_code_100(self):
+        rows = (("speedUpResearchUsingBoostGauge", "501", RESEARCH_URL, RESEARCH_TOO_LOW),
+                ("speedUpRoomConstructionUsingBoostGauge", "104", ROOM_URL.format("104"), ROOM_TOO_LOW),
+                ("speedUpShipConstructionUsingBoostGauge", "800", SHIP_URL, SHIP_TOO_LOW))
+        for method, ident, url, answer in rows:
+            with self.subTest(method=method), self.serving(answer) as request:
+                self.assertIs(getattr(self.client, method)(ident), False)
+                self.assertEqual(self.sent(request), [(url, "POST")])
+
+    def test_the_stop_is_logged_at_info(self):
+        logging.disable(logging.NOTSET)
+        self.use_ship(ALL_UNDER_WAY)
+        self.serve(RESEARCH_TOO_LOW)
+        with self.assertLogs(level="INFO") as first:
+            self.client.speedUpBoostGauge()
+        with self.assertLogs(level="INFO") as second:
+            self.client.speedUpBoostGauge()
+        self.assertIn("Boost gauge: the server refused the boost amount (under 5 minutes); skipping the remaining "
+                      "candidates.", "\n".join(first.output))
+        self.assertIn("Boost gauge: refused earlier this run (boost amount under 5 minutes); not trying again.",
+                      "\n".join(second.output))
+
+    def test_a_refusal_on_one_client_does_not_stop_another(self):
+        self.use_ship(ALL_UNDER_WAY)
+        self.serve(RESEARCH_TOO_LOW)
+        self.client.speedUpBoostGauge()
+        self.assertIs(Client.boostGaugeRefused, False)
+        other = Client(device=MagicMock(spec=Device))
+        other.accessToken = TOKEN
+        other.user = MagicMock(id="1")
+        other.info = {"@Name": ""}
+        other.shipByUserId = xmltodict.parse(ALL_UNDER_WAY)
+        with self.serving(SUCCESS) as request:
+            self.assertIs(other.speedUpBoostGauge(), True)
+        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST")])
+
+    def test_a_reauthorization_later_in_the_run_keeps_the_stop(self):
+        # request() logs in again through quickReload() when a token expires, and a run may call login() again:
+        # neither ends the run, so neither may un-stop the boost.
+        self.use_ship(ALL_UNDER_WAY)
+        with self.serving(RESEARCH_TOO_LOW):
+            self.client.speedUpBoostGauge()
+        self.client.device.refreshToken = "synthetic-refresh"
+        with patch.object(Client, "create_device_session", return_value=True), \
+                patch.object(Client, "getLatestVersion3"), patch.object(Client, "getTodayLiveOps2"):
+            self.client.quickReload()
+            self.client.accessToken = TOKEN
+            self.assertIs(self.client.login(), True)
+        self.assertIs(self.client.boostGaugeRefused, True)
+        with self.serving(SUCCESS) as request:
+            self.assertIsNone(self.client.speedUpBoostGauge())
+        request.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

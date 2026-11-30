@@ -98,9 +98,6 @@ HOUR = datetime.timedelta(hours=1)
 
 # id: (what is wrong today, where). "(not pinned)" marks a known defect no assertion characterises yet.
 KNOWN_DEFECTS = {
-    "DR1": ("collectDailyReward reports success for any non-empty reply, including an errorMessage envelope, so a "
-            "rejected collect logs 'You have collected the daily reward' and the run exits 0",
-            "sdk/client.py collectDailyReward (~L1940)"),
     "A1": ("the re-auth retry resends the old URL, which still carries the revoked token, so the retried request "
            "fails too", "sdk/client.py Client.request (~L239-245)"),
     "H1": ("heartbeat measures the age of the last heartbeat with timedelta.seconds, which ignores days: a heartbeat "
@@ -789,6 +786,13 @@ DIFFERS_AFTER_FAULT = {
     "upgradeRooms": {"speedUpBoostGauge"},  # the unparsed ship is read again before boosting
 }
 
+# The steps whose traffic the three opt-in live refusals change (test_live_refusals_log_at_info_and_are_not_repeated).
+DIFFERS_AFTER_LIVE_REFUSALS = (
+    "grabFlyingStarbux",  # one refused AddStarbux2, then no grab and no re-login
+    "speedUpBoostGauge",  # the research boost is refused, so no room or ship boost is tried
+    "collectDailyReward",  # refused as already collected
+)
+
 
 class DailyRunFailureContinuationTests(NeedsHealthyBaseline):
     def test_each_fatal_step_failure_exits_1_and_all_later_steps_still_run_unchanged(self):
@@ -846,6 +850,29 @@ class DailyRunFailureContinuationTests(NeedsHealthyBaseline):
                 for later_step in steps_after("speedUpBoostGauge"):
                     self.assertEqual(actual[later_step], expected[later_step], later_step)
                 assert_protocol_clean(self, fake)
+
+    def test_a_boost_amount_refusal_ends_the_boost_for_the_run(self):
+        # The live errorCode 100 refusal is about the gauge itself, so no other candidate is tried (contrast the
+        # errorMessage row above, which moves on to room 104).
+        research = ("POST", "/ResearchService/SpeedUpResearchUsingBoostGauge",
+                    {"researchId": "700004", "clientDateTime": N, "accessToken": T})
+        fake = FakePss(default_world(), live_refusals=("boost_gauge",), login_boost_amount="0")
+        daily = run_daily(fake)
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(daily.mutations_by_step()["speedUpBoostGauge"], (research,))
+        self.assertIn("Boost gauge: the server refused the boost amount (under 5 minutes); skipping the remaining "
+                      "candidates.", daily.log)
+        self.assertIn("INFO Expected refusal from /ResearchService/SpeedUpResearchUsingBoostGauge: Boost amount has to "
+                      "be at least 5 minutes. (login values: @DailyRewardStatus=0, @FreeStarbuxReceivedToday=10, "
+                      "@BoostAmount=0)\n", daily.log)
+        self.assertNotIn("UsingBoostGauge", "\n".join(line for line in daily.log.splitlines()
+                                                      if line.startswith("ERROR ")))
+        assert_every_step_ran(self, daily)
+        expected = baseline().traffic_by_step()
+        actual = daily.traffic_by_step()
+        for later_step in steps_after("speedUpBoostGauge"):
+            self.assertEqual(actual[later_step], expected[later_step], later_step)
+        assert_protocol_clean(self, fake)
 
     def test_manage_training_exception_exits_1_and_later_steps_still_run(self):
         # Keeps run.py's manageTraining `except` branch covered: a read that raises (an unparseable
@@ -1049,10 +1076,10 @@ class DailyRunFailureContinuationTests(NeedsHealthyBaseline):
                          ["revoked accessToken (wanted current)"] * 2)
         assert_protocol_clean(self, fake, expected_violations=2)  # PINNED(A1): the retry reuses the revoked token
         self.assertEqual(fake.state.account.daily_reward_status, "0")  # never applied, so never applied twice
-        # The rejected collect is reported as a success and the run exits 0. A fix flips this to code 1 (or, with A1
-        # fixed too, to a collected reward).
-        self.assertIn("You have collected the daily reward from the dropship.", daily.log)  # PINNED(DR1)
-        self.assertEqual(daily.code, 0)  # PINNED(DR1)
+        # DR1 (fixed): the rejected collect is not reported as collected, and the failed step fails the run.
+        self.assertNotIn("You have collected the daily reward from the dropship.", daily.log)
+        self.assertIn("The daily reward was not collected: the server refused the request.", daily.log)
+        self.assertEqual(daily.code, 1)  # PINNED(A1): with A1 fixed the retry collects the reward and the run exits 0
 
     def test_daily_reward_already_collected_sends_no_collect_request(self):
         world = default_world()
@@ -1122,6 +1149,47 @@ class DailyRunVariantTests(NeedsHealthyBaseline):
         self.assertEqual(world.task("7001").collected, False)
         self.assert_other_steps_match_baseline(daily, "grabFlyingStarbux")
         assert_protocol_clean(self, daily.fake)
+
+    def test_live_refusals_log_at_info_and_are_not_repeated(self):
+        world = default_world()
+        world.account.free_starbux_today = 4
+        fake = FakePss(world, live_refusals=("daily_reward", "boost_gauge", "add_starbux"),
+                       login_boost_amount="0")
+        daily = run_daily(fake)
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        refusals = [line for line in daily.log.splitlines() if line.startswith("INFO Expected refusal from ")]
+        login_values = "(login values: @DailyRewardStatus=0, @FreeStarbuxReceivedToday=4, @BoostAmount=0)"
+        self.assertEqual(refusals, [
+            f"INFO Expected refusal from /UserService/AddStarbux2: An error occurred. {login_values}",
+            "INFO Expected refusal from /ResearchService/SpeedUpResearchUsingBoostGauge: Boost amount has to be at "
+            f"least 5 minutes. {login_values}",
+            f"INFO Expected refusal from /UserService/CollectDailyReward2: You already collected this reward. "
+            f"{login_values}",
+        ])
+        for line in refusals:
+            for private in (T, "SyntheticCaptain", world.account.user_id, SYNTHETIC_EMAIL):
+                self.assertNotIn(private, line)
+        errors = [line for line in daily.log.splitlines() if line.startswith("ERROR ")]
+        self.assertEqual(errors, [line for line in baseline().log.splitlines() if line.startswith("ERROR ")])
+        for path in ("CollectDailyReward2", "AddStarbux2", "UsingBoostGauge"):
+            self.assertNotIn(path, "\n".join(errors))
+        # One AddStarbux2 and no re-login: the refusal stops the grabs without a quickReload.
+        self.assertEqual(daily.paths_by_step()["grabFlyingStarbux"], ("POST /UserService/AddStarbux2",))
+        self.assertIn("The server refused free starbux; no more grabs this run.", daily.log)
+        self.assertEqual([m[1] for m in daily.mutations_by_step()["speedUpBoostGauge"]],
+                         ["/ResearchService/SpeedUpResearchUsingBoostGauge"])
+        self.assertEqual(daily.paths_by_step()["collectDailyReward"], ("POST /UserService/CollectDailyReward2",))
+        self.assertIn("You have already collected the daily reward from the dropship.", daily.log)
+        self.assertNotIn("You have collected the daily reward", daily.log)
+        self.assertEqual((world.account.free_starbux_today, world.account.daily_reward_status), (4, "0"))
+        # 4 < 10, so run.py skips collectTaskReward as with any count under the cap.
+        assert_every_step_ran(self, daily, skipped=("collectTaskReward",))
+        self.assert_other_steps_match_baseline(daily, *DIFFERS_AFTER_LIVE_REFUSALS)
+        assert_protocol_clean(self, fake)
+
+    def test_the_default_run_logs_no_expected_refusal(self):
+        self.assertNotIn("Expected refusal", baseline().log)
+        self.assertNotIn("BoostAmount", baseline().log)
 
     def test_starbux_total_is_the_login_balance_when_no_reply_carries_the_user(self):
         # The CollectAllResources replies (and the pod purchase's) carry User@Credits, which overwrites the balance

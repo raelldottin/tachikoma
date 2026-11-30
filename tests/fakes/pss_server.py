@@ -29,7 +29,7 @@ and ``fake.expire_token_once(at)``; both refuse a path that is not a route.
 Advancing by whole days hits defect H1: production's heartbeat check uses ``timedelta.seconds`` (ignores days).
 Only training sessions follow the clock: room upgrades and research never complete, and the daily counters
 (DailyRewardStatus, FreeStarbuxReceivedToday) never reset. A multi-day test must set those in ``fake.state`` itself.
-Defect IDs (DR1, H1, TZ1, ...) are listed in KNOWN_DEFECTS in tests/test_daily_run_offline_e2e.py.
+Defect IDs (A1, H1, TZ1, ...) are listed in KNOWN_DEFECTS in tests/test_daily_run_offline_e2e.py.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ import sys
 import threading
 import time
 import types
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from unittest.mock import patch
 from urllib.parse import parse_qsl, urlsplit
@@ -105,6 +105,14 @@ def error_envelope(service: str, element: str, message: str) -> str:
     return envelope(service, element, errorCode="1", errorMessage=message)
 
 
+# Opt-in live refusals (FakePss(live_refusals=...)): the live text the owner quoted (2026-11-29, pss5); the wrapper and
+# errorCode presence are assumed, except the boost errorCode 100, which the owner quoted too.
+LIVE_REFUSALS = frozenset({"daily_reward", "boost_gauge", "add_starbux"})
+DAILY_REWARD_REFUSAL = "You already collected this reward."
+BOOST_AMOUNT_REFUSAL = "Boost amount has to be at least 5 minutes."
+ADD_STARBUX_REFUSAL = "An error occurred."
+
+
 class _Reject(Exception):
     """A handler's refusal: answered as a 200 errorMessage envelope.
 
@@ -113,9 +121,10 @@ class _Reject(Exception):
     gas, not finished yet) are plain rejections: production may legitimately run into them.
     """
 
-    def __init__(self, message: str, *, violation: bool = False):
+    def __init__(self, message: str, *, violation: bool = False, body: str | None = None):
         super().__init__(message)
         self.violation = violation
+        self.body = body  # the exact reply body, instead of the errorMessage envelope (a live refusal)
 
 
 @dataclass(frozen=True)
@@ -648,13 +657,22 @@ def _is_sdk(module_name: str) -> bool:
 
 class FakePss:
     def __init__(self, world=None, *, seed: int = 5343, local_offset: datetime.timedelta = HOST_UTC,
-                 epoch: datetime.datetime = FAKE_EPOCH, token_tag: str = "", permute_seed: int | None = None):
+                 epoch: datetime.datetime = FAKE_EPOCH, token_tag: str = "", permute_seed: int | None = None,
+                 live_refusals: Iterable[str] = (), login_boost_amount: str | None = None):
         """``local_offset``: the host's local time minus UTC (HOST_UTC, HOST_UTC_MINUS_5, HOST_UTC_PLUS_9...).
 
         Opt-in (SPEC-14 workflow benchmark), each a no-op at its default: ``epoch`` starts the clock elsewhere (naive
         UTC); ``token_tag`` (12 lowercase hex digits) ends every token this fake issues, so the tokens of several
         fakes behind one FakePssFleet never collide; ``permute_seed`` reorders the characters, rooms and design lists
-        of each reply by a seeded hash of their ids, the same order in every process.
+        of each reply by a seeded hash of their ids, the same order in every process. ``live_refusals`` names live
+        refusals the fake answers (no state change) with the live text the owner quoted; the wrapper and errorCode
+        presence are assumed (the boost errorCode 100 was quoted too): ``daily_reward`` (every
+        CollectDailyReward2: ``<CollectDailyReward errorMessage="You already collected this reward."/>``),
+        ``boost_gauge`` (every boost-gauge speedup of an item under way: ``<{Element} errorCode="100"
+        errorMessage="Boost amount has to be at least 5 minutes."/>``) and ``add_starbux`` (every AddStarbux2:
+        ``<AddStarbux errorMessage="An error occurred."/>``). A protocol violation (an unknown id, a wrong argument)
+        is still answered as one. ``login_boost_amount``, when not None, is the ``BoostAmount`` attribute the account
+        login reply's User carries (absent by default).
         """
         if token_tag and (len(token_tag) != 12 or any(c not in "0123456789abcdef" for c in token_tag)):
             raise ValueError(f"token_tag {token_tag!r} is not 12 lowercase hex digits")
@@ -664,6 +682,11 @@ class FakePss:
         self.seed = seed
         self.token_tag = token_tag
         self.permute_seed = permute_seed
+        self.live_refusals = frozenset(live_refusals)
+        self.login_boost_amount = login_boost_amount
+        unknown = self.live_refusals - LIVE_REFUSALS
+        if unknown:
+            raise ValueError(f"unknown live refusals {sorted(unknown)!r}")
         self.exchanges: list[Exchange] = []
         self.unknown: list[tuple[str, str]] = []
         self.violations: list[str] = []
@@ -987,6 +1010,8 @@ class FakePss:
             exchange.error = str(reject)
             if route.mutating:
                 self._record_ledger(exchange, False, str(reject), before, None)
+            if reject.body is not None:
+                return 200, reject.body
             return 200, error_envelope(route.service, route.element, str(reject))
         except Exception as bug:  # a defect in the fake itself: fail every test that checks violations
             self._record_violation(exchange, f"FakePss handler error {bug!r}")
@@ -1058,10 +1083,13 @@ class FakePss:
         if not self.state.concurrent_sessions:  # opt-in (World.concurrent_sessions): earlier sessions stay valid
             self._revoked.update(token for token, kind in self.tokens.items() if kind == "account")
         token = self._issue("account")
-        user = el("User", {"Id": account.user_id, "Name": account.name, "Credits": account.credits,
-                           "DailyRewardStatus": account.daily_reward_status,
-                           "FreeStarbuxReceivedToday": account.free_starbux_today,
-                           "LastHeartBeatDate": fmt(account.last_heartbeat)})
+        attrs = {"Id": account.user_id, "Name": account.name, "Credits": account.credits,
+                 "DailyRewardStatus": account.daily_reward_status,
+                 "FreeStarbuxReceivedToday": account.free_starbux_today,
+                 "LastHeartBeatDate": fmt(account.last_heartbeat)}
+        if self.login_boost_amount is not None:  # opt-in: the login value an expected refusal's INFO line reports
+            attrs["BoostAmount"] = self.login_boost_amount
+        user = el("User", attrs)
         return envelope("UserService", "UserLogin", user, UserId=account.user_id, accessToken=token)
 
     def _h_authorize(self, p: dict) -> str:
@@ -1181,6 +1209,7 @@ class FakePss:
             raise _Reject(f"Ship {p.get('shipId')!r} not found", violation=True)
         if ship.upgrade_design_id in ("", "0"):
             raise _Reject("Ship is not under construction")
+        self._live_boost_refusal("SpeedUpShipConstructionUsingBoostGauge")
         # Live capture (PR #296) returns the full upgraded ship under
         # ShipService/SpeedUpShipConstructionUsingBoostGauge/Ship, not a
         # "Success" envelope, so mirror the ship read's shape.
@@ -1200,6 +1229,7 @@ class FakePss:
             raise _Reject(f"Research {p.get('researchId')!r} not found", violation=True)
         if research.state != "Researching":
             raise _Reject("Research is not in progress")
+        self._live_boost_refusal("SpeedUpResearchUsingBoostGauge")
         return envelope("ResearchService", "SpeedUpResearchUsingBoostGauge", result="Success")
 
     def _h_speed_up_room_construction(self, p: dict) -> str:
@@ -1208,7 +1238,14 @@ class FakePss:
             raise _Reject(f"Room {p.get('roomId')!r} not found", violation=True)
         if room.status != "Upgrading":
             raise _Reject("Room is not under construction")
+        self._live_boost_refusal("SpeedUpRoomConstructionUsingBoostGauge")
         return envelope("RoomService", "SpeedUpRoomConstructionUsingBoostGauge", result="Success")
+
+    def _live_boost_refusal(self, element: str) -> None:
+        """Opt-in (live_refusals "boost_gauge"): refuse a valid boost with the live errorCode 100 body."""
+        if "boost_gauge" in self.live_refusals:
+            raise _Reject(BOOST_AMOUNT_REFUSAL,
+                          body=el(element, {"errorCode": "100", "errorMessage": BOOST_AMOUNT_REFUSAL}))
 
     def _h_rooms(self, p: dict) -> str:
         rows = [el("Room", self._room_attrs(r)) for r in self._order(self.state.rooms)]
@@ -1249,6 +1286,8 @@ class FakePss:
         quantity = p.get("quantity", "")
         if not quantity.isdigit():
             raise _Reject(f"Invalid quantity {quantity!r}")
+        if "add_starbux" in self.live_refusals:
+            raise _Reject(ADD_STARBUX_REFUSAL, body=el("AddStarbux", {"errorMessage": ADD_STARBUX_REFUSAL}))
         granted = max(0, min(int(quantity), MAX_FREE_STARBUX - account.free_starbux_today))
         account.free_starbux_today += granted
         account.credits += granted
@@ -1458,6 +1497,8 @@ class FakePss:
         account = self.state.account
         if p.get("argument") != self.state.daily_reward_argument:
             raise _Reject(f"Invalid daily reward argument {p.get('argument')!r}", violation=True)
+        if "daily_reward" in self.live_refusals:
+            raise _Reject(DAILY_REWARD_REFUSAL, body=el("CollectDailyReward", {"errorMessage": DAILY_REWARD_REFUSAL}))
         if account.daily_reward_status == "1":
             raise _Reject("You already collected this reward")
         account.daily_reward_status = "1"

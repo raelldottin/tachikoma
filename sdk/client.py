@@ -10,6 +10,7 @@ import random
 import logging
 import hashlib
 from itertools import accumulate
+from typing import NamedTuple
 from xml.parsers.expat import ExpatError
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
@@ -158,6 +159,74 @@ def _has_error_message(node) -> bool:
     return any(_has_error_message(value) for key, value in node.items() if not key.startswith("@"))
 
 
+# Known live refusals the daily run meets as ordinary outcomes (owner, 2026-11-29, pss5). Each is matched on the exact
+# endpoint path and the exact errorMessage text, never on a substring; the boost rule also needs errorCode "100" (the
+# owner quoted that code), while the other two accept any errorCode or none (ANY_CODE: only their text was quoted).
+# Every other errorMessage reply is still an error.
+DAILY_REWARD_ALREADY_COLLECTED = "daily_reward_already_collected"
+BOOST_AMOUNT_TOO_LOW = "boost_amount_too_low"
+FREE_STARBUX_REFUSED = "free_starbux_refused"
+ANY_CODE = object()  # an ExpectedRefusal.error_code that matches any @errorCode, or none
+
+
+class ExpectedRefusal(NamedTuple):
+    name: str
+    paths: frozenset[str]  # exact URL paths, e.g. "/UserService/AddStarbux2"
+    error_code: object  # exact @errorCode string, or ANY_CODE (any @errorCode, or none)
+    message: str  # exact @errorMessage (no strip, no case-fold)
+
+
+EXPECTED_REFUSALS = (
+    ExpectedRefusal(DAILY_REWARD_ALREADY_COLLECTED, frozenset({"/UserService/CollectDailyReward2"}), ANY_CODE,
+                    "You already collected this reward."),
+    ExpectedRefusal(BOOST_AMOUNT_TOO_LOW, frozenset({"/ResearchService/SpeedUpResearchUsingBoostGauge",
+                                                     "/RoomService/SpeedUpRoomConstructionUsingBoostGauge",
+                                                     "/ShipService/SpeedUpShipConstructionUsingBoostGauge"}),
+                    "100", "Boost amount has to be at least 5 minutes."),
+    ExpectedRefusal(FREE_STARBUX_REFUSED, frozenset({"/UserService/AddStarbux2"}), ANY_CODE, "An error occurred."),
+)
+# The login values logged with an expected refusal (values only: never a token, an id, a name or an email).
+LOGIN_VALUES_AT_REFUSAL = ("@DailyRewardStatus", "@FreeStarbuxReceivedToday", "@BoostAmount")
+
+
+def _error_attributes(node) -> dict | None:
+    """The attributes of the first element (document order, depth first) carrying an @errorMessage, or None."""
+    if isinstance(node, list):
+        for item in node:
+            found = _error_attributes(item)
+            if found is not None:
+                return found
+        return None
+    if not isinstance(node, dict):
+        return None
+    if "@errorMessage" in node:
+        return node
+    for key, value in node.items():
+        if not key.startswith("@"):
+            found = _error_attributes(value)
+            if found is not None:
+                return found
+    return None
+
+
+def expected_refusal(url, body) -> ExpectedRefusal | None:
+    """The known benign refusal ``body`` is for ``url``'s endpoint, or None. Never raises."""
+    try:
+        path = urllib.parse.urlsplit(url).path if isinstance(url, str) else None
+        rules = [rule for rule in EXPECTED_REFUSALS if path in rule.paths]
+        if not rules or not isinstance(body, (str, bytes)) or not body:
+            return None
+        if ("errorMessage" if isinstance(body, str) else b"errorMessage") not in body:
+            return None  # a success reply: nothing to parse
+        attrs = _error_attributes(xmltodict.parse(body, xml_attribs=True))
+    except Exception:
+        return None
+    if attrs is None:
+        return None
+    return next((rule for rule in rules if attrs.get("@errorMessage") == rule.message
+                 and (rule.error_code is ANY_CODE or attrs.get("@errorCode") == rule.error_code)), None)
+
+
 def _parse_reply(response) -> dict | None:
     """The parsed XML of a reply that did not fail, or None.
 
@@ -286,6 +355,9 @@ class Client(object):
     dailyRewardArgument = 0
     credits = 0
     max_room_upgrades = False
+    # Stops for the life of this Client instance (assignment makes an instance attribute, never a shared one).
+    boostGaugeRefused = False  # set on a boost errorCode 100 refusal: speedUpBoostGauge tries nothing more
+    freeStarbuxRefused = False  # set on the AddStarbux2 "An error occurred." refusal: no more free-starbux grabs
     upgradeShipReply = None  # the sanitized summary of the last UpgradeShip reply
     training_journal = None  # where manageTraining journals (None: an in-memory journal for the run)
     training_account_alias = "legacy"  # the account alias manageTraining's journal events carry
@@ -314,8 +386,11 @@ class Client(object):
         r = self.session.request(method, url, headers=self.headers, data=data)
 
         if "errorMessage" in r.text:
+            refusal = expected_refusal(url, r.text)
+            if refusal is not None:
+                self._logExpectedRefusal(url, refusal)
             # "storage is full" is a benign condition, log as warning not error
-            if "storage is full" in r.text.lower():
+            elif "storage is full" in r.text.lower():
                 logging.warning("[%s] {%s} - storage is full", self.info["@Name"], redact_secrets(url))
             elif "Please upgrade your lab room." not in r.text:
                 d = xmltodict.parse(r.content, xml_attribs=True)
@@ -328,8 +403,31 @@ class Client(object):
             self.user.isAuthorized = False
             self.quickReload()
             r = self.session.request(method, url, headers=self.headers, data=data)
+            # The retried reply is classified too, so a known refusal still writes its login-values line.
+            refusal = expected_refusal(url, r.text)
+            if refusal is not None:
+                self._logExpectedRefusal(url, refusal)
 
         return r
+
+    @staticmethod
+    def _refusal(url, r, name: str) -> bool:
+        """True when ``r`` (a response or None) is the expected refusal ``name`` for ``url``. Never raises."""
+        text = getattr(r, "text", None) if r is not None else None
+        if not isinstance(text, str) or "errorMessage" not in text:
+            return False
+        refusal = expected_refusal(url, text)
+        return refusal is not None and refusal.name == name
+
+    def _logExpectedRefusal(self, url, refusal: ExpectedRefusal) -> None:
+        """One INFO line for a known refusal: the endpoint path (never the query) and the login values behind it."""
+        info = self.info if isinstance(self.info, dict) else {}
+        values = ", ".join(
+            f"{key}={'missing' if info.get(key) is None else redact_secrets(str(info.get(key)))}"
+            for key in LOGIN_VALUES_AT_REFUSAL
+        )
+        logging.info("Expected refusal from %s: %s (login values: %s)", urllib.parse.urlsplit(url).path,
+                     refusal.message, values)
 
     def _call(self, url, method, service: str, elements: tuple[str, ...]) -> tuple[dict | None, dict | None]:
         """Send one request; (parsed reply, ``service``/``elements`` reply element), each None when absent.
@@ -1644,6 +1742,8 @@ class Client(object):
 
                 r = self.request(url, "POST")
                 if r:
+                    # The exact live text (any errorCode) is an expected refusal, logged at INFO by request(); the
+                    # pre-slice substring match keeps counting its variants as collected (request() logs them at ERROR).
                     if "You already collected this reward" in r.text:
                         self.dailyRewardTimestamp = time.time()
                         self.dailyReward = 1
@@ -1651,6 +1751,12 @@ class Client(object):
                             f"[{self.info.get('@Name', '')}] You have already collected the daily reward from the dropship."
                         )
                         return True
+                    if "errorMessage" in r.text:
+                        logging.warning(
+                            f"[{self.info.get('@Name', '')}] The daily reward was not collected: "
+                            "the server refused the request."
+                        )
+                        return False
 
                     logging.info(
                         f"[{self.info.get('@Name', '')}] You have collected the daily reward from the dropship."
@@ -1720,10 +1826,15 @@ class Client(object):
         checksum = checksum_add_starbux2(str(quantity), ts, self.accessToken)
         url = f"https://api.pixelstarships.com/UserService/AddStarbux2?quantity={quantity}&clientDateTime={ts}&checksum={checksum}&accessToken={self.accessToken}"
         r = self.request(url, "POST")
+        if self._refusal(url, r, FREE_STARBUX_REFUSED):
+            self.freeStarbuxRefused = True
         if r:
             self.starbux = xmltodict.parse(r.content, xml_attribs=True)
 
     def grabFlyingStarbux(self):
+        if self.freeStarbuxRefused:
+            logging.info(f"[{self.info['@Name']}] Free starbux were refused earlier this run; not grabbing again.")
+            return False
         if (
             self.freeStarbuxToday < self.freeStarbuxMax
             and self.freeStarbuxTodayTimestamp + 180 < time.time()
@@ -1742,6 +1853,10 @@ class Client(object):
                 return True
             logging.debug(f"[{self.info['@Name']}] {quantity=}")
             self.AddStarbux2(quantity)
+            if self.freeStarbuxRefused:
+                # A well-formed, known refusal, not a broken session: no re-login, and no more grabs this run.
+                logging.info(f"[{self.info['@Name']}] The server refused free starbux; no more grabs this run.")
+                return False
 
             if not isinstance(getattr(self, "starbux", None), dict):
                 self.quickReload()
@@ -1939,6 +2054,8 @@ class Client(object):
     def _speedUpUsingBoostGauge(self, what, url):
         """POST one boost-gauge speedup; True on a reply without an error message."""
         r = self.request(url, "POST")
+        if self._refusal(url, r, BOOST_AMOUNT_TOO_LOW):
+            self.boostGaugeRefused = True
         if not r or "errorMessage" in r.text:
             logging.info(f"[{self.info['@Name']}] Failed to speed up {what} with the boost gauge.")
             return False
@@ -1946,20 +2063,26 @@ class Client(object):
         return True
 
     def speedUpResearchUsingBoostGauge(self, researchId):
-        """``researchId`` is the in-progress research's ``@ResearchId``, not its ``@ResearchDesignId``."""
+        """``researchId`` is the in-progress research's ``@ResearchId``, not its ``@ResearchDesignId``.
+
+        An errorCode 100 'Boost amount has to be at least 5 minutes.' refusal sets ``boostGaugeRefused``."""
         url = f"https://api.pixelstarships.com/ResearchService/SpeedUpResearchUsingBoostGauge?researchId={researchId}&accessToken={self.accessToken}&clientDateTime={DotNet.validDateTime():%Y-%m-%dT%H:%M:%S}"
         return self._speedUpUsingBoostGauge("research", url)
 
     def speedUpRoomConstructionUsingBoostGauge(self, roomId):
+        """An errorCode 100 'Boost amount has to be at least 5 minutes.' refusal sets ``boostGaugeRefused``."""
         url = f"https://api.pixelstarships.com/RoomService/SpeedUpRoomConstructionUsingBoostGauge?roomId={roomId}&clientDateTime={DotNet.validDateTime():%Y-%m-%dT%H:%M:%S}&accessToken={self.accessToken}"
         return self._speedUpUsingBoostGauge("room construction", url)
 
     def speedUpShipConstructionUsingBoostGauge(self, shipId, shipDesignId=None):
         """Speeds up a ship upgrade too: the live game sends ship upgrades to this construction endpoint.
         Live capture returns the full upgraded ship; parse it like a ship read
-        so callers see the updated state without an extra GetShipByUserId."""
+        so callers see the updated state without an extra GetShipByUserId.
+        An errorCode 100 'Boost amount has to be at least 5 minutes.' refusal sets ``boostGaugeRefused``."""
         url = f"https://api.pixelstarships.com/ShipService/SpeedUpShipConstructionUsingBoostGauge?shipId={shipId}&clientDateTime={'{0:%Y-%m-%dT%H:%M:%S}'.format(DotNet.validDateTime())}&accessToken={self.accessToken}"
         r = self.request(url, "POST")
+        if self._refusal(url, r, BOOST_AMOUNT_TOO_LOW):
+            self.boostGaugeRefused = True
         if not r or "errorMessage" in r.text or "@errorMessage" in r.text:
             logging.info(f"[{self.info['@Name']}] Failed to speed up ship construction.")
             return False
@@ -1984,10 +2107,15 @@ class Client(object):
         """Spend the boost gauge on at most one in-progress item per run.
 
         Tries ``sdk.boost.plan_boost_gauge``'s candidates (research, then rooms, then the ship upgrade) in order
-        and stops after the first success; a failed or raising call moves on to the next. Returns True after a
-        success and None when nothing was sped up (no candidate, or every call failed, as with an empty gauge).
-        Never raises.
+        and stops after the first success; a failed or raising call moves on to the next, except an errorCode 100
+        refusal (boost amount under 5 minutes), which ends the boost for the rest of the run. Returns True after a
+        success and None when nothing was sped up (no candidate, every call failed as with an empty gauge, or the
+        boost was refused). Never raises.
         """
+        if self.boostGaugeRefused:
+            logging.info(f"[{self.info['@Name']}] Boost gauge: refused earlier this run (boost amount under 5 minutes);"
+                         " not trying again.")
+            return None
         try:
             if self._shipRecord() is None:
                 self.getShipByUserId()
@@ -2005,6 +2133,10 @@ class Client(object):
             except Exception as e:
                 logging.warning(
                     f"[{self.info['@Name']}] Boost gauge: {decision.kind} speedup failed: {redact_secrets(str(e))}")
+            if self.boostGaugeRefused:
+                logging.info(f"[{self.info['@Name']}] Boost gauge: the server refused the boost amount (under 5 "
+                             "minutes); skipping the remaining candidates.")
+                return None
         logging.debug(f"[{self.info['@Name']}] Boost gauge: nothing sped up ({len(decisions)} candidates).")
         return None
 
