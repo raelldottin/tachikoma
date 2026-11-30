@@ -79,7 +79,7 @@ from unittest.mock import patch
 import requests
 
 import run
-from sdk.client import Client
+from sdk.client import SHIP_UPGRADE_REQUIRED, Client
 from tests.fakes.pss_server import HOST_UTC, HOST_UTC_MINUS_5, HOST_UTC_PLUS_9, ROOM_LIMIT_TEXT, Exchange, FakePss
 from tests.fakes.state import (
     FAKE_EPOCH,
@@ -87,6 +87,7 @@ from tests.fakes.state import (
     Marker,
     Research,
     ResearchDesign,
+    RoomDesign,
     World,
     default_world,
     minimal_world,
@@ -1474,6 +1475,109 @@ class AdvancedEngineeringSlotTests(NeedsHealthyBaseline):
                           if e.path == "/ResearchService/AddResearch"], ["10", "20"])
         self.assertEqual([e for e in daily.by_step()["upgradeRooms"] if e.path == "/RoomService/UpgradeRoom2"], [])
         self.assertEqual((world.room("105").status, world.resources.gas), ("Normal", 35000))
+        assert_protocol_clean(self, daily.fake)
+
+
+LAB_FIRST_LINE = "[SyntheticCaptain] Research needs a lab upgrade: trying Laboratory first."
+
+
+def world_with_laboratory(world: World, price: str = "gas:1000"):
+    """Add a "Laboratory" room (design 70, RoomType Laboratory, upgrading to 71 for ``price``) last in ship order."""
+    world.room_designs += [RoomDesign("70", "Laboratory", "Laboratory"),
+                           RoomDesign("71", "Laboratory Lv2", "Laboratory", "70", price)]
+    return world.add_room("Laboratory")
+
+
+def lab_gate(fake: FakePss):
+    """Refuse research design 10 (Education 101) with the server's lab-upgrade text, once."""
+    return fake.fail("/ResearchService/AddResearch", error="Please upgrade your lab room.",
+                     when=lambda params: params.get("researchDesignId") == "10")
+
+
+def add_research_replies(daily: DailyRun) -> list[tuple]:
+    return [(e.params.get("researchDesignId"), e.error) for e in daily.by_step()["upgradeResearches"]
+            if e.path == "/ResearchService/AddResearch"]
+
+
+def upgrade_room_replies(daily: DailyRun) -> list[tuple]:
+    return [(e.params.get("roomId"), e.error) for e in daily.by_step()["upgradeRooms"]
+            if e.path == "/RoomService/UpgradeRoom2"]
+
+
+class LabFirstRoomUpgradeTests(NeedsHealthyBaseline):
+    """A lab-gated research start makes the room step send the lab upgrade before the other rooms (owner 2026-11-29)."""
+
+    def test_lab_gated_research_sends_the_lab_upgrade_before_other_rooms(self):
+        world = default_world()
+        lab = world_with_laboratory(world)
+        fake = FakePss(world)
+        fault = lab_gate(fake)
+        daily = run_daily(fake)
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(fault.hits, 1)
+        self.assertEqual(add_research_replies(daily), [("10", "fault"), ("20", None)])
+        # The lab takes the free upgrade slot; room 104, first in ship order, then meets the room limit.
+        self.assertEqual(upgrade_room_replies(daily), [(lab.id, None), ("104", ROOM_LIMIT_TEXT)])
+        self.assertEqual((world.room(lab.id).status, world.room(lab.id).pending_design_id), ("Upgrading", "71"))
+        self.assertEqual(daily.log.count(LAB_FIRST_LINE), 1)
+        self.assertNotIn("upgradeRooms failed", daily.log)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_without_a_lab_gate_the_lab_room_waits_its_turn(self):
+        world = default_world()
+        lab = world_with_laboratory(world)
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(add_research_replies(daily), [("10", None)])
+        self.assertEqual(upgrade_room_replies(daily), [("104", None), (lab.id, ROOM_LIMIT_TEXT)])
+        self.assertNotIn("Research needs a lab upgrade", daily.log)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_the_lab_takes_the_one_slot_research_leaves(self):
+        # Advanced Engineering level 2 (4 shared slots): room 105 and the ship upgrade hold two. Education 101 is
+        # lab-gated and Lv3 (32) is priced out, so research starts only 20 (3 of 4), and the last slot goes to the lab.
+        world = world_with_advanced_engineering(4)
+        world.research_design("32").gas_cost = 999999
+        lab = world_with_laboratory(world)
+        fake = FakePss(world)
+        fault = lab_gate(fake)
+        daily = run_daily(fake)
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(fault.hits, 1)
+        self.assertEqual(add_research_replies(daily), [("10", "fault"), ("20", None)])
+        self.assertEqual([r.design_id for r in world.researches if r.state == "Researching"], ["20"])
+        self.assertEqual(upgrade_room_replies(daily), [(lab.id, None), ("104", ROOM_LIMIT_TEXT)])
+        self.assertEqual(world.room(lab.id).status, "Upgrading")
+        self.assertIn(LAB_FIRST_LINE, daily.log)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_a_lab_that_needs_a_hull_upgrade_does_not_starve_the_rooms_ahead_of_it(self):
+        # The lab's next level needs a hull upgrade, and one is already under way. Room 104, ahead of the lab in ship
+        # order, is still upgraded; room work then stops at the lab, as it did before lab first.
+        world = default_world()
+        lab = world_with_laboratory(world)
+        fake = FakePss(world)
+        lab_gate(fake)
+        hull = fake.fail("/RoomService/UpgradeRoom2", error=SHIP_UPGRADE_REQUIRED, times=5,
+                         when=lambda params: params.get("roomId") == lab.id)
+        daily = run_daily(fake)
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(hull.hits, 1)
+        self.assertEqual(upgrade_room_replies(daily), [(lab.id, "fault"), ("104", None)])
+        self.assertEqual(world.room("104").status, "Upgrading")
+        self.assertIn(f"[SyntheticCaptain] Blocker encountered: {SHIP_UPGRADE_REQUIRED}", daily.log)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_an_unaffordable_lab_leaves_today_order(self):
+        world = default_world()
+        lab = world_with_laboratory(world, price="gas:999999")
+        fake = FakePss(world)
+        lab_gate(fake)
+        daily = run_daily(fake)
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(upgrade_room_replies(daily), [("104", None)])
+        self.assertEqual(world.room(lab.id).status, "Normal")
+        self.assertNotIn("Research needs a lab upgrade", daily.log)
         assert_protocol_clean(self, daily.fake)
 
 

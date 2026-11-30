@@ -23,6 +23,7 @@ Rules applied to every candidate:
 - **Training is not modelled by baseline-v1** (nor by fleet-v1 and hull-reserve-v1, which build on it). Every such plan carries an `add_training` rejection saying so. [training-v1](#training-v1) models it.
 - **Spend is deducted cumulatively.** `run.py` re-checks its last collected totals, while baseline-v1 subtracts planned spend, so it is slightly more conservative within one plan.
 - **No concurrency cap in the plan.** The server's concurrent-construction limit is discovered at execution time; the R2 scheduler stops on it. The daily run's research step counts construction slots before it starts research: see [Construction slots (daily run)](#construction-slots-daily-run).
+- **No lab-first order.** The daily run tries the lab room first after a lab-upgrade research refusal (see [Lab-first room upgrade](#lab-first-room-upgrade-daily-run)); baseline-v1 does not model that order.
 - Steps outside the catalog (flying starbux, task rewards, mining drones, market and messages, crew upgrades) are not part of the plan.
 
 ## Construction slots (daily run)
@@ -41,11 +42,29 @@ The owner confirmed these facts on 2026-11-29:
 - **Level 0** reads no ship. The rule is then one start when no research runs and none otherwise, so the requests are exactly those of the daily run before this change.
 - **Ship read failure.** When the ship read fails at level 1 or above, the level-0 rule applies and a warning is logged. The ship is not read when research alone already fills its slots, nor when no research line offers a course.
 - **Starts.** Each research line offers one design, its first without a research record, and a line with a course in progress offers none. Every start keeps the strict `gas < gasTotal` rule (RS1), with the gas already spent this step deducted. Resources are collected once before the first start, as before, and then only between starts, when the gas left after the starts so far still affords the next course; never after the last start. Starbux are never spent.
-- **Refusal.** A lab-upgrade refusal uses no slot and no collect: research moves on to the next line, before or after a start. Any other refusal after at least one start (a full pool, too little gas or a failed request) stops research for the run and the step succeeds; the log reads "Research start refused after N start(s); stopping research for this run." and does not claim the slots are full. A refusal of the first attempt fails the step, as before.
+- **Refusal.** A lab-upgrade refusal uses no slot and no collect: research moves on to the next line, before or after a start. Any other refusal after at least one start (a full pool, too little gas or a failed request) stops research for the run and the step succeeds; the log reads "Research start refused after N start(s); stopping research for this run." and does not claim the slots are full. A refusal of the first attempt fails the step, as before. A lab-upgrade refusal also tells the room step to try the lab first (see [Lab-first room upgrade](#lab-first-room-upgrade-daily-run)).
 
 Known follow-up: at level 0 the rooms and the ship upgrade are not counted. With both slots busy, the first start is refused and the step returns False, as it did before.
 
 Course names (owner, 2026-11-29): the first course is named plain "Advanced Engineering", with no "Lv1" suffix, like "Advanced Training". The later courses are "Advanced Engineering Lv2" and "Advanced Engineering Lv3".
+
+## Lab-first room upgrade (daily run)
+
+The owner asked on 2026-11-29: when research is skipped because the lab needs an upgrade, upgrade the lab room first. `Client.upgradeResearches` and `Client.upgradeRooms` apply it in the daily run:
+
+- **Trigger.** `AddResearch` answers "Please upgrade your lab room." `upgradeResearches` logs the skip, moves on to the next line as before, and sets `labUpgradeRequired`. It adds no request and no log line of its own.
+- **Lifetime.** `upgradeResearches` resets the flag at its start, and `upgradeRooms` reads and clears it at its start, even when it then stops early (no room designs). Nothing is kept between runs or battle loops.
+- **Which room is the lab.** A room whose own design's `@RoomType`, stripped and in exact case, is `Laboratory` or `Research` (`LAB_ROOM_TYPES`). A room name is never used. The fake and the benchmarks use `Laboratory`; `Research` is believed to be the live value. No live `ListRoomDesigns2` capture exists (`tests/fixtures` holds only synthetic room designs), so the live value is unverified. If live uses neither, the lab is never moved and the run behaves exactly as before.
+- **What qualifies.** The first lab in ship order that is not `Upgrading`, was not already requested in this scan, has a design id, and has a next design (the first design whose `@UpgradeFromRoomDesignId` is its design id, wherever that row is) with a real id (not empty and not `"0"`) and a price of `gas:N` or `mineral:N` with `0 < N < total`. Starbux, an empty price and a price that isn't `kind:N` with whole digits never qualify.
+- **Fresh totals.** With the flag set, `upgradeRooms` collects resources once before its first pass: research does not collect after its last start, so the gas total could still count gas research just spent. Without the flag there is no extra request.
+- **Effect.** Each pass of `upgradeRooms` puts that lab first, logs "Research needs a lab upgrade: trying <lab> first." and keeps the other rooms in ship order. Everything else is unchanged: the lab takes the one construction slot research leaves, a blocker still stops room work, and the ship upgrade and its restart work as before (after a restart the lab goes first again). If no lab qualifies at the first pass, the log reads "No lab room can upgrade now; rooms keep ship order." and the order is exactly the ship order.
+- **Lab that needs a hull upgrade.** When the lab put first is refused with "You need to upgrade your ship first." and the run makes no hull upgrade (it fails, one is under way, or the run's one try is spent), the log reads "The lab needs a ship upgrade first; rooms keep ship order." Lab first ends for the run and a new pass goes in ship order: the rooms ahead of the lab are tried, and reaching the lab stops room work with that blocker, as before lab first. The lab is not requested again.
+- **Lab affordable mid-pass.** When no lab qualified at the start of a pass and the collect after a room upgrade makes one qualify, that pass stops and a new pass (a new ship read) puts the lab first, so the rooms after it in ship order do not spend the resources first. Rooms already requested stay requested. A lab that was already put first in this pass starts no new pass.
+- **Price equal to the total.** The lab is moved only when its price is strictly below the total. The room loop itself still requests an upgrade priced exactly at the total, so such a lab is still requested in its ship-order turn.
+- **Row order (R1).** The room loop only requests a room whose own design row comes before its upgrade row in `ListRoomDesigns2`. A lab moved to the front can then still go unrequested, which is why the log says "trying" and not "sent".
+- **Lab level.** `ResearchDesign@RequiredLabLevel` is only logged with the skip; the decision does not read it. The server's refusal is the trigger.
+
+`baseline-v1` does not model this order.
 
 ## hull-reserve-v1 (experimental)
 
