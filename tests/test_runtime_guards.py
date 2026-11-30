@@ -752,6 +752,91 @@ class TestResearchOutcomeClassification(unittest.TestCase):
             mock_info.assert_called_once_with("Skipped research design 42: lab upgrade required.")
             mock_error.assert_not_called()
 
+    def lab_skip_line(self, design_id, designs):
+        """The INFO line addResearch logs for a lab-gated design, given the loaded research designs."""
+        mock_resp = MagicMock()  # type: ignore
+        mock_resp.text = '<AddResearch errorMessage="Please upgrade your lab room."/>'
+        self.client.request = MagicMock(return_value=mock_resp)  # type: ignore
+        self.client.allResearchDesigns = designs
+        with patch("logging.info") as mock_info:
+            self.assertEqual(self.client.addResearch(design_id), "LAB_UPGRADE_REQUIRED")
+        mock_info.assert_called_once()
+        return mock_info.call_args.args[0]
+
+    def test_lab_skip_names_the_research_and_the_lab_level_it_needs(self):
+        designs = {"ResearchDesign": [
+            {"@ResearchDesignId": "2", "@ResearchName": "Advanced Training Lv2", "@RequiredLabLevel": "1"},
+            {"@ResearchDesignId": "3", "@ResearchName": "Advanced Training Lv3", "@RequiredLabLevel": "3"},
+        ]}
+        self.assertEqual(self.lab_skip_line("3", designs),
+                         "Skipped research Advanced Training Lv3 (design 3): lab upgrade required (lab level 3).")
+
+    def test_lab_skip_reads_a_single_design_record(self):
+        designs = {"ResearchDesign": {"@ResearchDesignId": "3", "@ResearchName": "Shield Lv2",
+                                      "@RequiredLabLevel": "2"}}
+        self.assertEqual(self.lab_skip_line("3", designs),
+                         "Skipped research Shield Lv2 (design 3): lab upgrade required (lab level 2).")
+
+    def test_lab_skip_trims_the_research_name(self):
+        designs = {"ResearchDesign": [{"@ResearchDesignId": "3", "@ResearchName": " Shield Lv2 "}]}
+        self.assertEqual(self.lab_skip_line("3", designs),
+                         "Skipped research Shield Lv2 (design 3): lab upgrade required.")
+
+    def test_lab_skip_matches_an_integer_design_id(self):
+        designs = {"ResearchDesign": [{"@ResearchDesignId": "3", "@ResearchName": "Shield Lv2"}]}
+        self.assertEqual(self.lab_skip_line(3, designs),
+                         "Skipped research Shield Lv2 (design 3): lab upgrade required.")
+
+    def test_lab_skip_without_a_lab_level_omits_it(self):
+        for level in (None, "", "0", "x"):
+            with self.subTest(level=level):
+                design = {"@ResearchDesignId": "3", "@ResearchName": "Shield Lv2"}
+                if level is not None:
+                    design["@RequiredLabLevel"] = level
+                self.assertEqual(self.lab_skip_line("3", {"ResearchDesign": [design]}),
+                                 "Skipped research Shield Lv2 (design 3): lab upgrade required.")
+
+    def test_lab_skip_falls_back_to_the_design_id_when_the_name_is_unknown(self):
+        cases = {
+            "no designs loaded": None,
+            "other designs only": {"ResearchDesign": [{"@ResearchDesignId": "4", "@ResearchName": "Shield Lv3"}]},
+            "blank name": {"ResearchDesign": [{"@ResearchDesignId": "3", "@ResearchName": "  "}]},
+            "no name": {"ResearchDesign": [{"@ResearchDesignId": "3"}]},
+        }
+        for label, designs in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.lab_skip_line("3", designs),
+                                 "Skipped research design 3: lab upgrade required.")
+
+    def test_lab_skip_without_a_name_still_states_the_lab_level(self):
+        designs = {"ResearchDesign": [{"@ResearchDesignId": "3", "@RequiredLabLevel": "3"}]}
+        self.assertEqual(self.lab_skip_line("3", designs),
+                         "Skipped research design 3: lab upgrade required (lab level 3).")
+
+    def test_upgrade_researches_logs_the_lab_gated_research_by_name(self):
+        """End to end through upgradeResearches: the skipped design is logged by name; the next line still starts."""
+        self.client.info = {"@Name": "SyntheticCaptain"}
+        self.client.listAllResearches = MagicMock()  # type: ignore
+        self.client.listAllResearchDesigns2 = MagicMock()  # type: ignore
+        self.client.allResearches = {"Research": []}
+        self.client.allResearchDesigns = {"ResearchDesign": [
+            {"@ResearchDesignId": "3", "@RootResearchDesignId": "1", "@GasCost": "50", "@StarbuxCost": "0",
+             "@ResearchName": "Advanced Training Lv3", "@RequiredLabLevel": "3"},
+            {"@ResearchDesignId": "9", "@RootResearchDesignId": "9", "@GasCost": "50", "@StarbuxCost": "0",
+             "@ResearchName": "Gas Crafting"},
+        ]}
+        self.client.collectAllResources = MagicMock()  # type: ignore
+        self.client.gasTotal = 1000
+        replies = {"3": '<AddResearch errorMessage="Please upgrade your lab room."/>', "9": "<AddResearch/>"}
+        self.client.request = MagicMock(  # type: ignore
+            side_effect=lambda url, method, data=None: MagicMock(
+                text=replies[url.split("researchDesignId=")[1].split("&")[0]]))
+        with patch("logging.info") as mock_info:
+            self.assertTrue(self.client.upgradeResearches())
+        lines = [c.args[0] for c in mock_info.call_args_list]
+        self.assertIn("Skipped research Advanced Training Lv3 (design 3): lab upgrade required (lab level 3).", lines)
+        self.assertIn("[SyntheticCaptain] Beginning research for Gas Crafting", lines)
+
     def test_upgrade_researches_lab_upgrade_skip_continues(self):
         self.client.listAllResearches = MagicMock()  # type: ignore
         self.client.listAllResearchDesigns2 = MagicMock()  # type: ignore

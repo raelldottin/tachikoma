@@ -1026,7 +1026,26 @@
       "kind": "mutating",
       "evidence": "mocked-test",
       "tests": [
-        "tests/test_ci.py"
+        "tests/test_ci.py",
+        "tests/test_battle_loop.py"
+      ]
+    },
+    {
+      "flag": "--battle-loops",
+      "pillar": "C",
+      "kind": "mutating",
+      "evidence": "mocked-test",
+      "tests": [
+        "tests/test_battle_loop.py"
+      ]
+    },
+    {
+      "flag": "--battle-interval",
+      "pillar": "C",
+      "kind": "mutating",
+      "evidence": "mocked-test",
+      "tests": [
+        "tests/test_battle_loop.py"
       ]
     },
     {
