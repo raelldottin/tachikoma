@@ -1664,10 +1664,14 @@ def positive_int(text):
 MAX_BATTLE_LOOPS = 100
 MAX_BATTLE_INTERVAL_SECONDS = 3600
 DEFAULT_BATTLE_INTERVAL_SECONDS = 60
+UNLIMITED_BATTLE_LOOPS = "unlimited"
 
 
 def battle_loops_value(text):
-    """--battle-loops: how many end-to-end battles one run may fight, 1 to MAX_BATTLE_LOOPS."""
+    """--battle-loops: how many end-to-end battles one run may fight, 1 to MAX_BATTLE_LOOPS, or exactly
+    UNLIMITED_BATTLE_LOOPS to fight until a battle does not run, a battle raises, or the user presses Ctrl+C."""
+    if text == UNLIMITED_BATTLE_LOOPS:
+        return UNLIMITED_BATTLE_LOOPS
     value = positive_int(text)
     if value > MAX_BATTLE_LOOPS:
         raise argparse.ArgumentTypeError(f"must be at most {MAX_BATTLE_LOOPS}")
@@ -1686,32 +1690,52 @@ def battle_interval_value(text):
 
 
 def run_battle_loop(client, loops, interval_seconds, sleep=None):
-    """Fight up to ``loops`` end-to-end battles, pausing ``interval_seconds`` between two of them.
+    """Fight up to ``loops`` end-to-end battles (or, with UNLIMITED_BATTLE_LOOPS, until one stops the loop),
+    pausing ``interval_seconds`` between two of them.
 
     A battle that returns False (ship HP not 100%, rearm failed, or every battle step refused) ends the loop
     without failing the run: the next battle would meet the same condition. A battle that raises ends the loop
-    and fails the run. Returns True when the run should be marked failed. ``sleep`` defaults to time.sleep, looked
-    up at call time.
+    and fails the run. Ctrl+C (KeyboardInterrupt) during a battle or a pause ends the loop without failing the
+    run, so the daily steps still run; a second Ctrl+C stops run.py as usual. Returns True when the run should be
+    marked failed. ``sleep`` defaults to time.sleep, looked up at call time.
     """
     sleep = sleep or time.sleep
-    for number in range(1, loops + 1):
-        if number > 1 and interval_seconds:
-            sleep(interval_seconds)
-        if loops > 1:
-            logging.info(f"Battle {number} of {loops}")
-        try:
-            res = client.runBattleEndToEnd()
-        except Exception as e:
-            logging.error(f"runBattleEndToEnd failed: {redact_secrets(str(e))}")
-            if number < loops:
-                logging.info(f"Stopping the battle loop after battle {number} of {loops}: the battle raised")
-            return True
-        if res is False:
-            logging.info("Battle flow completed but all steps failed (game server PvP restriction); not marking run as failed")
-            if number < loops:
-                logging.info(f"Stopping the battle loop after battle {number} of {loops}: the battle did not run")
-            return False
+    unlimited = loops == UNLIMITED_BATTLE_LOOPS
+    completed = 0
+    number = 0
+    try:
+        while unlimited or number < loops:
+            number += 1
+            if number > 1 and interval_seconds:
+                sleep(interval_seconds)
+            if unlimited:
+                logging.info(f"Battle {number} (unlimited loop)")
+            elif loops > 1:
+                logging.info(f"Battle {number} of {loops}")
+            try:
+                res = client.runBattleEndToEnd()
+            except Exception as e:
+                logging.error(f"runBattleEndToEnd failed: {redact_secrets(str(e))}")
+                if unlimited or number < loops:
+                    logging.info(f"Stopping the battle loop after battle {number}{_battle_total(loops)}: "
+                                 "the battle raised")
+                return True
+            if res is False:
+                logging.info("Battle flow completed but all steps failed (game server PvP restriction); "
+                             "not marking run as failed")
+                if unlimited or number < loops:
+                    logging.info(f"Stopping the battle loop after battle {number}{_battle_total(loops)}: "
+                                 "the battle did not run")
+                return False
+            completed = number
+    except KeyboardInterrupt:
+        logging.info(f"Battle loop stopped by the user after {completed} completed battle(s)")
     return False
+
+
+def _battle_total(loops):
+    """' of N' for a numbered loop, '' for an unlimited one."""
+    return "" if loops == UNLIMITED_BATTLE_LOOPS else f" of {loops}"
 
 
 def halt_share_value(text):
@@ -1879,8 +1903,9 @@ def main():
         dest="battle_loops",
         type=battle_loops_value,
         default=None,
-        help="with --run-battle: fight up to N end-to-end battles in this run (1 to 100, default 1); the loop stops "
-        "early when a battle does not run, for example when ship HP is below 100%%",
+        help="with --run-battle: fight up to N end-to-end battles in this run (1 to 100, default 1), or 'unlimited' "
+        "to keep fighting; the loop stops early when a battle does not run, for example when ship HP is below "
+        "100%%, when a battle raises, or on Ctrl+C",
     )
     parser.add_argument(
         "--battle-interval",

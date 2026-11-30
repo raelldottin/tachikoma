@@ -126,6 +126,74 @@ class BattleLoopTests(unittest.TestCase):
         self.assertEqual(sleep.call_args, call(3600))
 
 
+class UnlimitedBattleLoopTests(unittest.TestCase):
+    def test_unlimited_battles_until_a_battle_does_not_run(self):
+        client = battle_client((True,) * 7 + (False,))
+        code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "unlimited")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 8)
+        self.assertEqual(sleep.call_args_list, [call(60)] * 7)
+        self.assertEqual(client.step_calls, ["runBattleEndToEnd"] * 8 + list(RUN_MAIN_STEPS))
+
+    def test_unlimited_goes_past_the_numeric_cap(self):
+        client = battle_client((True,) * 150 + (False,))
+        code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "unlimited", "--battle-interval", "0")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 151)
+
+    def test_unlimited_stops_and_fails_the_run_when_a_battle_raises(self):
+        client = battle_client((True, True, RuntimeError("boom")))
+        with self.assertLogs(level="INFO"):
+            code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "unlimited")
+        self.assertEqual(code, 1)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 3)
+        self.assertEqual(client.step_calls[3:], list(RUN_MAIN_STEPS))
+
+    def test_unlimited_battles_are_logged_without_a_total(self):
+        client = battle_client((True, True, False))
+        with self.assertLogs(level="INFO") as logs:
+            code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "unlimited")
+        self.assertEqual(code, 0)
+        self.assertTrue(any("Battle 3 (unlimited loop)" in line for line in logs.output))
+        self.assertFalse(any(" of inf" in line or "of unlimited" in line for line in logs.output))
+
+    def test_ctrl_c_during_a_battle_ends_the_loop_without_failing_and_the_daily_steps_still_run(self):
+        client = battle_client((True, True, KeyboardInterrupt()))
+        with self.assertLogs(level="INFO") as logs:
+            code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "unlimited")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 3)
+        self.assertEqual(client.step_calls[3:], list(RUN_MAIN_STEPS))
+        self.assertTrue(any("Battle loop stopped by the user after 2 completed battle(s)" in line
+                            for line in logs.output))
+
+    def test_ctrl_c_during_the_pause_ends_the_loop_before_the_next_battle(self):
+        client = battle_client((True, True, True))
+        sleep = MagicMock(side_effect=[None, KeyboardInterrupt()])
+        with self.assertLogs(level="INFO") as logs, patch("run.time.sleep", sleep):
+            code = run_main(client, ("run.py", "--run-battle", "--battle-loops", "unlimited"))
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 2)
+        self.assertEqual(client.step_calls, ["runBattleEndToEnd"] * 2 + list(RUN_MAIN_STEPS))
+        self.assertTrue(any("Battle loop stopped by the user after 2 completed battle(s)" in line
+                            for line in logs.output))
+
+    def test_ctrl_c_also_ends_a_numbered_loop(self):
+        client = battle_client((True, KeyboardInterrupt()))
+        with self.assertLogs(level="INFO"):
+            code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "5")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 2)
+        self.assertEqual(client.step_calls[2:], list(RUN_MAIN_STEPS))
+
+    def test_only_the_exact_word_unlimited_is_accepted(self):
+        for value in ("Unlimited", "unlimit", "infinite", "inf", "unlimited "):
+            with self.subTest(value=value):
+                code, stderr = parser_error("--run-battle", "--battle-loops", value)
+                self.assertEqual(code, 2)
+                self.assertIn("argument --battle-loops:", stderr)
+
+
 class BattleLoopArgumentTests(unittest.TestCase):
     def test_loop_flags_need_run_battle(self):
         for flags in (("--battle-loops", "2"), ("--battle-interval", "5")):

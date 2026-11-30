@@ -274,7 +274,7 @@ The `--run-battle` flag triggers an end-to-end ship battle:
 
 All 3 battle endpoints verified against live server with 5 accounts across CI run 31752041641.
 
-To fight several battles in one run, add `--battle-loops N` (1 to 100, default 1) and optionally `--battle-interval SECONDS` (0 to 3600, default 60), for example `python run.py --run-battle --battle-loops 5 --battle-interval 120`. Each battle runs the full flow above, including the HP check and the rearm. The loop stops early when a battle does not run (ship HP below 100%, rearm failed, or every battle step refused); that does not fail the run. A battle that raises an error stops the loop and fails the run. The daily steps run once, after the loop. Both flags need `--run-battle`, and the scheduled daily run still fights one battle.
+To fight several battles in one run, add `--battle-loops N` (1 to 100, default 1, or `unlimited`) and optionally `--battle-interval SECONDS` (0 to 3600, default 60), for example `python run.py --run-battle --battle-loops 5 --battle-interval 120`. Each battle runs the full flow above, including the HP check and the rearm. The loop stops early when a battle does not run (ship HP below 100%, rearm failed, or every battle step refused); that does not fail the run. A battle that raises an error stops the loop and fails the run. With `--battle-loops unlimited` the loop has no count: it keeps fighting until one of those stops it, or until you press Ctrl+C. Ctrl+C during a battle or a pause, with any loop size, ends the loop without failing the run; a second Ctrl+C stops `run.py`. The daily steps run once, after the loop. Both flags need `--run-battle`, and the scheduled daily run still fights one battle.
 
 ### Crew Stat Formulas
 
@@ -327,7 +327,7 @@ All 9 formulas from the [Pixel Starships Wiki](https://pixelstarships.fandom.com
    - `--recipient`: Recipient email for the log.
    - `--password-file`: Path to file containing game password (for CI).
    - `--run-battle`: Run end-to-end ship battle.
-   - `--battle-loops`: With `--run-battle`, fight up to N battles in this run (1 to 100, default 1).
+   - `--battle-loops`: With `--run-battle`, fight up to N battles in this run (1 to 100, default 1), or `unlimited` to keep fighting until a battle does not run, a battle raises, or Ctrl+C.
    - `--battle-interval`: With `--run-battle`, seconds between two battles (0 to 3600, default 60).
 
 ## Contributing
