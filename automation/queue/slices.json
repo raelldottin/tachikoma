@@ -3029,7 +3029,7 @@
     {
       "slice_id": "daily-run-benign-refusals",
       "title": "Treat known daily-run refusals as expected outcomes, stop repeating them, and log the login values that explain them",
-      "status": "queued",
+      "status": "done",
       "priority": 515,
       "domain": "safety",
       "allowed_paths": [
