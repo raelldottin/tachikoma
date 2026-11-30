@@ -2574,11 +2574,31 @@ class Client(object):
         return self._fetchDesignList("ResearchService/ListAllResearchDesigns2", "ResearchDesignVersion",
                                      "allResearchDesigns")
 
+    def _researchDesign(self, researchDesignId) -> dict:
+        """The loaded research design record with this id, or ``{}`` when designs are not loaded or it is unknown."""
+        designs = _extract_collection(getattr(self, "allResearchDesigns", None), "ResearchDesign")
+        return next((d for d in designs if d.get("@ResearchDesignId") == str(researchDesignId)), {})
+
+    def _researchLabel(self, researchDesignId) -> str:
+        """``research <name> (design <id>)`` from the loaded designs; ``research design <id>`` when the name is unknown."""
+        name = self._researchDesign(researchDesignId).get("@ResearchName")
+        if isinstance(name, str) and name.strip():
+            return f"research {name.strip()} (design {researchDesignId})"
+        return f"research design {researchDesignId}"
+
+    def _requiredLabLevelSuffix(self, researchDesignId) -> str:
+        """`` (lab level N)`` from the design's ``@RequiredLabLevel`` when it is a positive whole number, else ``""``."""
+        level = self._researchDesign(researchDesignId).get("@RequiredLabLevel")
+        if isinstance(level, str) and level.isdigit() and int(level) > 0:
+            return f" (lab level {int(level)})"
+        return ""
+
     def addResearch(self, researchDesignId):
         url = f"https://api.pixelstarships.com/ResearchService/AddResearch?researchDesignId={researchDesignId}&researchStartDate={'{0:%Y-%m-%dT%H:%M:%S}'.format(DotNet.validDateTime())}&accessToken={self.accessToken}"
         r = self.request(url, "POST")
         if r and "Please upgrade your lab room." in r.text:
-            logging.info(f"Skipped research design {researchDesignId}: lab upgrade required.")
+            logging.info(f"Skipped {self._researchLabel(researchDesignId)}: lab upgrade required"
+                         f"{self._requiredLabLevelSuffix(researchDesignId)}.")
             return "LAB_UPGRADE_REQUIRED"
         if not r or "errorMessage" in r.text:
             return False
