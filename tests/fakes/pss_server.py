@@ -115,6 +115,15 @@ ADD_STARBUX_REFUSAL = "An error occurred."
 # live text the owner quoted (2026-11-29, pss5); the errorCode "1" envelope is assumed.
 MARKER_LOCATION_REFUSAL = "You must be at this star system to collect your marker."
 SHIP_AT_REST_ARRIVAL = "2000-01-01T00:00:00"  # GetShipByUserId's StarSystemArrivalDate for a ship that never travelled
+# Always on (game rules): the battle refusals' live bodies the owner quoted (2026-11-29), whole replies with no service
+# wrapper. The fake refuses CreateBattle9 while a battle is accepted but not finalised, AcceptBattle5 for a battle that
+# is not open, and FinaliseBattle15 for a battle that is not accepted.
+UNFINALISED_BATTLE_REFUSAL = "You cannot create a battle currently as it seems that you have a unfinalised battle."
+BATTLE_TAKEN_REFUSAL = "Another user has already taken this battle captain"
+BATTLE_FINALISED_REFUSAL = "Battle already finalized."
+# The owner's rule (not a server rule): FinaliseBattle15 at least this long after the successful AcceptBattle5. The fake
+# records a sooner FinaliseBattle15 as a violation, so an e2e test fails if production shortens the wait.
+BATTLE_MIN_FINALISE_SECONDS = 300
 
 
 class _Reject(Exception):
@@ -248,6 +257,17 @@ ROUTES = {
                                             f"starSystemId {CHECKSUMMED}", mutating=True),
     ("POST", "/GalaxyService/SpeedUpTravelling"): _route(
         "speed_up", "GalaxyService", "SpeedUpTravelling", "account", CHECKSUMMED, mutating=True),
+    # Battle (--run-battle). Production sends the same parameters in the URL and, for Create/Accept, the POST body.
+    ("POST", "/RoomService/RebuildAmmo3"): _route("rebuild_ammo", "RoomService", "RebuildAmmo", "account",
+                                                  f"ammoCategory {CHECKSUMMED}", mutating=True),
+    ("POST", "/BattleService/CreateBattle9"): _route("create_battle", "BattleService", "CreateBattle", "account",
+                                                     f"clientHp {CHECKSUMMED}", mutating=True),
+    ("POST", "/BattleService/AcceptBattle5"): _route("accept_battle", "BattleService", "AcceptBattle", "account",
+                                                     f"battleId itemDesignId {CHECKSUMMED}", mutating=True),
+    ("POST", "/BattleService/FinaliseBattle15"): _route(
+        "finalise_battle", "BattleService", "FinaliseBattle", "account",
+        "battleId clientOutcomeType clientEndFrame clientResultString attackingShipHp checksum clientVersion",
+        mutating=True),
 }
 # Opt-in routes (SPEC-14 workflow benchmark), kept out of ROUTES so the self-tests that iterate ROUTES are unchanged. A
 # FakePss serves PRESTIGE_ROUTES only when its world has prestige_recipes. The route and its reply shape are a fake
@@ -662,7 +682,8 @@ def _is_sdk(module_name: str) -> bool:
 class FakePss:
     def __init__(self, world=None, *, seed: int = 5343, local_offset: datetime.timedelta = HOST_UTC,
                  epoch: datetime.datetime = FAKE_EPOCH, token_tag: str = "", permute_seed: int | None = None,
-                 live_refusals: Iterable[str] = (), login_boost_amount: str | None = None):
+                 live_refusals: Iterable[str] = (), login_boost_amount: str | None = None,
+                 login_trophies: int | None = None, battle_trophy_change: int = 0):
         """``local_offset``: the host's local time minus UTC (HOST_UTC, HOST_UTC_MINUS_5, HOST_UTC_PLUS_9...).
 
         Opt-in (SPEC-14 workflow benchmark), each a no-op at its default: ``epoch`` starts the clock elsewhere (naive
@@ -676,7 +697,9 @@ class FakePss:
         errorMessage="Boost amount has to be at least 5 minutes."/>``) and ``add_starbux`` (every AddStarbux2:
         ``<AddStarbux errorMessage="An error occurred."/>``). A protocol violation (an unknown id, a wrong argument)
         is still answered as one. ``login_boost_amount``, when not None, is the ``BoostAmount`` attribute the account
-        login reply's User carries (absent by default).
+        login reply's User carries (absent by default). ``login_trophies``, when not None, is the ``Trophy`` attribute
+        the account login reply's User carries (absent by default); each finalised battle adds ``battle_trophy_change``
+        to it. Battle state lives in ``self.battles`` (battleId -> {"state", "accepted_at"}), not in the World.
         """
         if token_tag and (len(token_tag) != 12 or any(c not in "0123456789abcdef" for c in token_tag)):
             raise ValueError(f"token_tag {token_tag!r} is not 12 lowercase hex digits")
@@ -688,6 +711,9 @@ class FakePss:
         self.permute_seed = permute_seed
         self.live_refusals = frozenset(live_refusals)
         self.login_boost_amount = login_boost_amount
+        self.login_trophies = login_trophies
+        self.battle_trophy_change = battle_trophy_change
+        self.battles: dict[str, dict] = {}
         unknown = self.live_refusals - LIVE_REFUSALS
         if unknown:
             raise ValueError(f"unknown live refusals {sorted(unknown)!r}")
@@ -1093,6 +1119,8 @@ class FakePss:
                  "LastHeartBeatDate": fmt(account.last_heartbeat)}
         if self.login_boost_amount is not None:  # opt-in: the login value an expected refusal's INFO line reports
             attrs["BoostAmount"] = self.login_boost_amount
+        if self.login_trophies is not None:  # opt-in: what Client.readTrophies reads
+            attrs["Trophy"] = self.login_trophies
         user = el("User", attrs)
         return envelope("UserService", "UserLogin", user, UserId=account.user_id, accessToken=token)
 
@@ -1105,6 +1133,43 @@ class FakePss:
     def _h_heartbeat(self, p: dict) -> str:
         self.state.account.last_heartbeat = self.now
         return envelope("UserService", "HeartBeat", success="true")
+
+    # --- battle -------------------------------------------------------------------------------------------------
+
+    def _h_rebuild_ammo(self, p: dict) -> str:
+        # Assumption: the live RebuildAmmo3 success shape is not pinned in this repository; an empty element is used.
+        return envelope("RoomService", "RebuildAmmo")
+
+    def _h_create_battle(self, p: dict) -> str:
+        if any(battle["state"] == "accepted" for battle in self.battles.values()):
+            raise _Reject(UNFINALISED_BATTLE_REFUSAL, body=el("CreateBattle", {"errorMessage": UNFINALISED_BATTLE_REFUSAL}))
+        battle_id = str(800001 + len(self.battles))
+        self.battles[battle_id] = {"state": "open", "accepted_at": None}
+        return envelope("BattleService", "CreateBattle", el("Battle", {"BattleId": battle_id}))
+
+    def _h_accept_battle(self, p: dict) -> str:
+        battle = self.battles.get(p.get("battleId", ""))
+        if battle is None or battle["state"] != "open":
+            # An id the fake never issued (a placeholder "0", a stale id) is a protocol violation besides the refusal.
+            raise _Reject(BATTLE_TAKEN_REFUSAL, violation=battle is None,
+                          body=el("AcceptBattle", {"errorMessage": BATTLE_TAKEN_REFUSAL, "errorCode": "100"}))
+        battle.update(state="accepted", accepted_at=self.now)
+        return envelope("BattleService", "AcceptBattle")
+
+    def _h_finalise_battle(self, p: dict) -> str:
+        battle_id = p.get("battleId", "")
+        battle = self.battles.get(battle_id)
+        if battle is None or battle["state"] != "accepted":
+            raise _Reject(BATTLE_FINALISED_REFUSAL, violation=battle is None,
+                          body=el("FinaliseBattle", {"errorMessage": BATTLE_FINALISED_REFUSAL, "errorCode": "100"}))
+        waited = (self.now - battle["accepted_at"]).total_seconds()
+        if waited < BATTLE_MIN_FINALISE_SECONDS:
+            self.violations.append(f"POST /BattleService/FinaliseBattle15: battle {battle_id} finalised {waited:g} s "
+                                   f"after AcceptBattle5 (owner rule: at least {BATTLE_MIN_FINALISE_SECONDS} s)")
+        battle["state"] = "finalised"
+        if self.login_trophies is not None:
+            self.login_trophies += self.battle_trophy_change
+        return envelope("BattleService", "FinaliseBattle")
 
     # --- reads --------------------------------------------------------------------------------------------------
 

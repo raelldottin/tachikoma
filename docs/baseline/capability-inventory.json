@@ -925,6 +925,15 @@
       ]
     },
     {
+      "name": "readTrophies",
+      "pillar": "C",
+      "kind": "session",
+      "evidence": "mocked-test",
+      "tests": [
+        "tests/test_battle_flow.py"
+      ]
+    },
+    {
       "name": "runBattleEndToEnd",
       "pillar": "C",
       "kind": "mutating",

@@ -1669,7 +1669,8 @@ UNLIMITED_BATTLE_LOOPS = "unlimited"
 
 def battle_loops_value(text):
     """--battle-loops: how many end-to-end battles one run may fight, 1 to MAX_BATTLE_LOOPS, or exactly
-    UNLIMITED_BATTLE_LOOPS to fight until a battle does not run, a battle raises, or the user presses Ctrl+C."""
+    UNLIMITED_BATTLE_LOOPS to fight until a battle does not complete, a battle drops trophies (or its trophies cannot be read
+    afterwards), a battle raises, or the user presses Ctrl+C."""
     if text == UNLIMITED_BATTLE_LOOPS:
         return UNLIMITED_BATTLE_LOOPS
     value = positive_int(text)
@@ -1693,11 +1694,16 @@ def run_battle_loop(client, loops, interval_seconds, sleep=None):
     """Fight up to ``loops`` end-to-end battles (or, with UNLIMITED_BATTLE_LOOPS, until one stops the loop),
     pausing ``interval_seconds`` between two of them.
 
-    A battle that returns False (ship HP not 100%, rearm failed, or every battle step refused) ends the loop
-    without failing the run: the next battle would meet the same condition. A battle that raises ends the loop
-    and fails the run. Ctrl+C (KeyboardInterrupt) during a battle or a pause ends the loop without failing the
-    run, so the daily steps still run; a second Ctrl+C stops run.py as usual. Returns True when the run should be
-    marked failed. ``sleep`` defaults to time.sleep, looked up at call time.
+    A battle that returns False ends the loop without failing the run: ship HP not 100%, trophies unreadable before
+    the battle, a rearm category refused, or CreateBattle9, AcceptBattle5 or FinaliseBattle15 failed; when its
+    trophies before and after (client.lastBattleTrophies) are both readable and dropped, the drop is logged as a
+    WARNING too (a battle whose FinaliseBattle15 failed may still have counted). A battle that completes ends the loop
+    the same way when its trophies dropped, or cannot be read after it; a single battle still logs the drop. A
+    battle that raises ends the loop and fails
+    the run. Ctrl+C (KeyboardInterrupt) during a battle or a pause ends the loop without failing the run, so the
+    daily steps still run; Ctrl+C during a battle's 300 s wait leaves that battle unfinalised (the flow logs a
+    WARNING). A second Ctrl+C stops run.py as usual. Returns True when the run should be marked failed. ``sleep``
+    defaults to time.sleep, looked up at call time.
     """
     sleep = sleep or time.sleep
     unlimited = loops == UNLIMITED_BATTLE_LOOPS
@@ -1721,16 +1727,54 @@ def run_battle_loop(client, loops, interval_seconds, sleep=None):
                                  "the battle raised")
                 return True
             if res is False:
-                logging.info("Battle flow completed but all steps failed (game server PvP restriction); "
-                             "not marking run as failed")
+                # FinaliseBattle15 may have failed after an accepted battle that still cost trophies: report a drop.
+                _battle_trophy_drop(client, number)
+                logging.info("The battle did not complete; not marking run as failed")
                 if unlimited or number < loops:
                     logging.info(f"Stopping the battle loop after battle {number}{_battle_total(loops)}: "
-                                 "the battle did not run")
+                                 "the battle did not complete")
                 return False
             completed = number
+            stop = _battle_trophy_stop(client, number)
+            if stop is not None:
+                if unlimited or number < loops:
+                    logging.warning(f"Stopping the battle loop after battle {number}{_battle_total(loops)}: {stop}; "
+                                    "not marking run as failed")
+                return False
     except KeyboardInterrupt:
         logging.info(f"Battle loop stopped by the user after {completed} completed battle(s)")
     return False
+
+
+def _battle_trophy_stop(client, number):
+    """Why the loop must stop after battle ``number`` judging by client.lastBattleTrophies, or None to carry on.
+
+    The trophies after the battle unreadable (or the before value missing): stop, since the battle cannot be shown
+    to have been safe. Fewer trophies after than before: stop. Equal or more: carry on. Logs the WARNING itself.
+    """
+    before, after = _battle_trophies(client)
+    if before is None or after is None:
+        logging.warning(f"Could not read the trophies after battle {number}; cannot confirm it was safe.")
+        return "the trophies after the battle could not be read"
+    return _battle_trophy_drop(client, number)
+
+
+def _battle_trophy_drop(client, number):
+    """'trophies dropped from B to A' (after logging that WARNING) when client.lastBattleTrophies shows both values
+    readable and fewer trophies after battle ``number`` than before; None otherwise (logs nothing)."""
+    before, after = _battle_trophies(client)
+    if before is None or after is None or after >= before:
+        return None
+    logging.warning(f"Trophies dropped from {before} to {after} in battle {number}.")
+    return f"trophies dropped from {before} to {after}"
+
+
+def _battle_trophies(client):
+    """client.lastBattleTrophies as (before, after), each a trophy count or None when missing or unreadable."""
+    trophies = getattr(client, "lastBattleTrophies", None)
+    pair = trophies if isinstance(trophies, tuple) and len(trophies) == 2 else (None, None)
+    # bools are not trophy counts
+    return tuple(value if isinstance(value, int) and not isinstance(value, bool) else None for value in pair)
 
 
 def _battle_total(loops):
@@ -1896,7 +1940,7 @@ def main():
         dest="run_battle",
         action="store_true",
         default=False,
-        help="run end-to-end ship battle (CreateStarBattle5 -> VerifyBattle2 -> FinaliseBattle15)",
+        help="run one end-to-end ship battle (CreateBattle9 -> AcceptBattle5 -> 300 s wait -> FinaliseBattle15)",
     )
     parser.add_argument(
         "--battle-loops",
@@ -1904,8 +1948,8 @@ def main():
         type=battle_loops_value,
         default=None,
         help="with --run-battle: fight up to N end-to-end battles in this run (1 to 100, default 1), or 'unlimited' "
-        "to keep fighting; the loop stops early when a battle does not run, for example when ship HP is below "
-        "100%%, when a battle raises, or on Ctrl+C",
+        "to keep fighting; the loop stops early when a battle does not complete, for example when ship HP is below "
+        "100%%, when trophies drop, when a battle raises, or on Ctrl+C",
     )
     parser.add_argument(
         "--battle-interval",
