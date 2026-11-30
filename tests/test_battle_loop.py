@@ -62,18 +62,22 @@ class BattleLoopTests(unittest.TestCase):
 
     def test_battle_interval_sets_the_pause_between_battles(self):
         client = battle_client((True, True))
-        _, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "2", "--battle-interval", "5")
+        code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "2", "--battle-interval", "5")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.step_calls[:2], ["runBattleEndToEnd"] * 2)
         self.assertEqual(sleep.call_args_list, [call(5)])
 
     def test_zero_interval_does_not_sleep(self):
         client = battle_client((True, True))
-        _, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "2", "--battle-interval", "0")
+        code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "2", "--battle-interval", "0")
+        self.assertEqual(code, 0)
         self.assertEqual(client.runBattleEndToEnd.call_count, 2)
         sleep.assert_not_called()
 
     def test_each_battle_uses_the_default_flow_arguments(self):
         client = battle_client((True, True))
-        run_with_sleep(client, "--run-battle", "--battle-loops", "2")
+        code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "2")
+        self.assertEqual(code, 0)
         self.assertEqual(client.runBattleEndToEnd.call_args_list, [call(), call()])
 
     def test_a_battle_that_returns_false_stops_the_loop_without_failing_the_run(self):
@@ -147,7 +151,9 @@ class BattleLoopArgumentTests(unittest.TestCase):
     def test_a_rejected_flag_sends_no_battle(self):
         client = battle_client()
         with redirect_stderr(io.StringIO()):
-            run_main(client, ("run.py", "--run-battle", "--battle-loops", "0"))
+            code = run_main(client, ("run.py", "--run-battle", "--battle-loops", "0"))
+        self.assertEqual(code, 2)
+        self.assertEqual(client.step_calls, [])
         client.runBattleEndToEnd.assert_not_called()
         client.login.assert_not_called()
 
