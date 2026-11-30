@@ -3111,6 +3111,91 @@
       ],
       "max_files_changed": 8,
       "notes": "Owner, 2026-11-29: only apply the boost gauge when the boost amount is 5 minutes or more; determine whether the account already collected the maximum free starbux for the day before collecting more. Today nothing reads a gauge amount (sdk/boost.py plan_boost_gauge reads only state/ids) and the 5-minute rule appears nowhere; User@BoostAmount exists in the pss5 login fixture (value 0) but its units and meaning are unverified, and no field shows the free-starbux cap (freeStarbuxMax = 10 is hard-coded, sdk/client.py ~L267). Work once unblocked: (1) a pure check in sdk/boost.py: no boost candidate when the captured gauge amount is under 5 minutes in its confirmed units; (2) grabFlyingStarbux uses the confirmed daily limit or rule; (3) the fake server models both; (4) update known-limitations.md. TDD. Prohibitions: no starbux spend, no ...UsingCredits endpoint, no live calls or real credentials, no invented field names."
+    },
+    {
+      "slice_id": "galaxy-marker-location-and-travel-safety",
+      "title": "Collect only the account's markers and drones at the ship's star system, fix the arrival-time timezone bug, and stop the unverified travel speed-up",
+      "status": "queued",
+      "priority": 517,
+      "domain": "safety",
+      "allowed_paths": [
+        "sdk/client.py",
+        "tests/fakes/pss_server.py",
+        "tests/fakes/state.py",
+        "tests/test_mining_drones.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/test_fake_pss_server.py",
+        "docs/baseline/capability-inventory.md",
+        "README.template",
+        "README.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "daily-run-benign-refusals"
+      ],
+      "max_files_changed": 9,
+      "notes": "Owner, 2026-11-29, live daily run (pss5): CollectMarker2 replied 'You must be at this star system to collect your marker.' The owner's log has 668 of these on 2026-11-29, exactly 5 per run, and no marker was ever collected. Cause: collectAvailableMarkers (sdk/client.py ~L787) tries every uncollected UserMarker without checking where the ship is and never travels (the separate mining-drone step collectMiningDronesWithTravel ~L2833 does travel). The return value is ignored in run.py (~L2375), so the run continues. Work: (1) collectAvailableMarkers joins each UserMarker to its StarSystemMarker by @StarSystemMarkerId and collects only markers whose system equals the ship's @StarSystemId (from GetShipByUserId); read the marker's system defensively, because no live ListStarSystemMarkersAndUserMarkers capture exists (the fake uses @StarSystemId; the game client's PSSystemMarker model has FromStarSystemId/NextStarSystemId/DestinationStarSystemId instead); a missing or unparseable location means do not collect. Log one INFO summary of skipped markers instead of an ERROR per marker, and classify the exact location refusal text as an expected refusal. (2) Fix the pinned timezone defect TZ2: waitForArrival (~L2742) compares the server's UTC StarSystemArrivalDate with local datetime.now(); use UTC (tests/test_daily_run_offline_e2e.py ~L120 and ~L1630-1654 pin it; flip the pins). (3) Safety: waitForArrival calls GalaxyService/SpeedUpTravelling automatically when under 5 minutes remain (~L2787, ~L2822), assuming it is free; the game client has separate paid and free travel-rush buttons, so it may be a starbux rush, which is never allowed. Stop calling it: wait for arrival instead (bounded by today's poll limit). Keep speedUpTravelling defined but unused by the daily run until galaxy-live-capture shows its cost is 0. (4) Fake server: CollectMarker2 refuses with the exact text when the ship is elsewhere or in transit; GoTo stops moving the ship instantly if needed for the tests (default world's recorded requests unchanged otherwise; update only the golden comment's reason where the speed-up request disappears). TDD; regression tests for the 5-errors-per-run loop, TZ2 and the speed-up. Update capability-inventory.md (it still says marker collection is untested). This slice adds no travel for markers (that is galaxy-marker-travel-planner). Prohibitions: no starbux, no ...UsingCredits endpoint, no rush, no live calls or real credentials (all network mocked), no planner, policy, catalog or simulator change. README.template before README.md. Owner, 2026-11-29 (second refusal, 19:14): check that the ship is at the star system before collecting a mining drone, and better, check that the account has a drone deployed there. So also: (5) findMiningDrones (sdk/client.py ~L2588) keeps every uncollected StarSystemMarker with @MarkerType Mining, including markers that are not the account's; keep only mining markers whose @StarSystemMarkerId also appears in the account's UserMarker list, so collectMiningDronesWithTravel never travels to or collects a system where the account has no drone. (6) collectMiningDronesWithTravel (~L2833) logs 'attempting collection anyway' and sends CollectMarker2 when waitForArrival fails; skip the collect instead (and do not re-check the ship's system as arrived unless GetShipByUserId shows the ship's @StarSystemId equals the drone's system). (7) Regression tests: a fake world with another account's mining marker (no request to GoTo or CollectMarker2 for it) and a failed arrival (no CollectMarker2)."
+    },
+    {
+      "slice_id": "galaxy-live-capture",
+      "title": "Record sanitized live captures of markers, ship travel state, GoTo and SpeedUpTravelling",
+      "status": "blocked",
+      "priority": 545,
+      "domain": "safety",
+      "entry_condition": "Owner or Hermes live capture required (never a live call by an agent; sanitized: no tokens, ids redacted, no in-game names): one ListStarSystemMarkersAndUserMarkers reply; GetShipByUserId mid-trip and after arrival; one GoTo request and reply; one SpeedUpTravelling call on a trip under 5 minutes with the account's starbux before and after (to settle whether it is free); whether CollectMarker2 succeeds after arrival. Record the facts in notes, then set this slice to queued.",
+      "allowed_paths": [
+        "tests/fixtures/live_sanitized/galaxy/",
+        "tests/fixtures/live_sanitized/README.md",
+        "tests/test_capture_reads.py",
+        "docs/baseline/known-limitations.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [],
+      "max_files_changed": 8,
+      "notes": "Owner asked on 2026-11-29 for star system travel. Facts needed before any marker travel runs live: the real marker location attributes and MarkerType format, UserMarker fields, which ship fields (StarSystemId, FromStarSystemId, NextStarSystemId, StarSystemArrivalDate) change during and after a trip, the GoTo reply shape, whether SpeedUpTravelling costs starbux, and whether there is a travel cooldown or cost. The GoTo and SpeedUpTravelling checksums are already verified (sdk/security.py ~L499-578), so no checksum work is expected. The no-token probe (2026-11-29) confirmed GoTo, SpeedUpTravelling, CheckMarker and CollectMarker2 exist; ListStarSystemMarkersAndUserMarkers and ListUserStarSystems are GET only. Work once unblocked: add the sanitized fixtures under tests/fixtures/live_sanitized/galaxy/, a fixture README row, a test in tests/test_capture_reads.py that parses them with the client's readers, and update known-limitations.md. Prohibitions: no live calls by an agent, no real credentials, no in-game names."
+    },
+    {
+      "slice_id": "galaxy-marker-travel-planner",
+      "title": "Travel to a marker's star system to collect it, at most one trip per run (gameplay strategy change)",
+      "status": "queued",
+      "priority": 555,
+      "domain": "progression-policy",
+      "allowed_paths": [
+        "sdk/galaxy_travel.py",
+        "tests/test_galaxy_travel.py",
+        "sdk/client.py",
+        "tests/fakes/pss_server.py",
+        "tests/fakes/state.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "docs/specs/SPEC-15-galaxy-markers.md",
+        "README.template",
+        "README.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "galaxy-marker-location-and-travel-safety",
+        "galaxy-live-capture"
+      ],
+      "max_files_changed": 10,
+      "notes": "Owner, 2026-11-29: implement star system travel so markers the ship is not at can be collected. This slice explicitly changes gameplay strategy. Work: (1) a pure planner sdk/galaxy_travel.py (no I/O, injected clock): from the ship's system, the uncollected markers and their systems, and the StarSystemLink design graph (FromStarSystemId, ToStarSystemId, IsTwoWay, TravelTime), choose at most one destination per run, or none. Skip a marker whose ExpiryDate falls before the estimated arrival, and account for markers that move (MovementType OneWay/TwoWay/Wander) by requiring the marker's system on arrival to still be its system, using captured fields only. Never plan SpeedUpTravelling unless galaxy-live-capture recorded its cost as 0. (2) The client executes the plan with the existing GoTo (verified checksum), waits for arrival in UTC, then collects. Any failure leaves later daily steps running. (3) The fake server models link travel times, transit and arrival. (4) docs/specs/SPEC-15-galaxy-markers.md records the rules and the captured facts. TDD with seeded property checks for the planner; offline e2e showing one trip and one collect. Depends on galaxy-live-capture so it runs only on captured field names. Prohibitions: no starbux, no ...UsingCredits endpoint, no rush, no live calls or real credentials (all network mocked), no fleet planner or simulator change."
     }
   ]
 }
