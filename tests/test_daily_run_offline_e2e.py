@@ -7,7 +7,7 @@ The host clock
     The goldens run on a UTC host, like the ubuntu-latest runner of .github/workflows/daily-run.yml, so they pin what
     the scheduled run really sends. A UTC host cannot tell local time from UTC, so NonUtcHostTests reruns the default
     world on a host behind UTC (UTC-5) and one ahead of it (UTC+9): every server date is UTC, so each decision must match
-    the UTC run, and the two that do not are pinned (TZ1, TZ2).
+    the UTC run, and the one that does not is pinned (TZ1).
 
 What the log reports
     The run's log is the emailed report. ``assert_reports_match_server`` checks that its per-record success lines
@@ -95,6 +95,7 @@ from tests.fakes.state import (
 from tests.synthetic_fixtures import SYNTHETIC_EMAIL
 
 HOUR = datetime.timedelta(hours=1)
+SECOND = datetime.timedelta(seconds=1)
 
 # id: (what is wrong today, where). "(not pinned)" marks a known defect no assertion characterises yet.
 KNOWN_DEFECTS = {
@@ -114,9 +115,6 @@ KNOWN_DEFECTS = {
     "TZ1": ("upgradeCharacters compares the server's UTC @AvailableDate with the host's local datetime.now(): a host "
             "behind UTC upgrades an available crew hours late, and a host ahead of UTC sends UpgradeCharacter before the "
             "crew is available (the server refuses it)", "sdk/client.py upgradeCharacters (~L1624-1631)"),
-    "TZ2": ("waitForArrival compares the server's UTC arrival date with the host's local datetime.now(): a host behind "
-            "UTC never speeds up a short trip and polls until max_wait, and a host ahead of UTC collects the drone "
-            "before the ship arrives", "sdk/client.py waitForArrival (~L3049, ~L3081)"),
     "R1": ("(not pinned) upgradeRooms evaluates the cost `continue` per design row with sticky names, so an "
            "unaffordable upgrade can be requested if an affordable row follows it; the default world's row order "
            "avoids it", "sdk/client.py upgradeRooms (~L2618-2640)"),
@@ -454,11 +452,15 @@ EXPECTED_STEP_PATHS = {  # manageTraining is owned by EXPECTED_TRAINING_PATHS
     # One boost per run: the research upgradeResearches started wins over the upgrading rooms and the ship upgrade.
     "speedUpBoostGauge": ("POST /ResearchService/SpeedUpResearchUsingBoostGauge",),
     "collectDailyReward": ("POST /UserService/CollectDailyReward2",),
+    # galaxy-marker-location-and-travel-safety: only the account's markers (UserMarker joined to StarSystemMarker) at
+    # the ship's star system are collected, so the step now reads the ship first and also collects drone 9001.
     "collectAvailableMarkers": ("GET /GalaxyService/ListStarSystemMarkersAndUserMarkers",
-                                "POST /GalaxyService/CollectMarker2"),  # user marker 9004 (M1 fixed in #276)
-    "collectMiningDronesWithTravel": ("GET /GalaxyService/ListStarSystemMarkersAndUserMarkers",
-                                      "GET /ShipService/GetShipByUserId",  # current star system
-                                      "POST /GalaxyService/CollectMarker2"),  # drone 9001, same system: no GoTo
+                                # ship's star system: collect only the account's markers there
+                                "GET /ShipService/GetShipByUserId",
+                                "POST /GalaxyService/CollectMarker2",  # drone 9001 (the account's, same system)
+                                "POST /GalaxyService/CollectMarker2"),  # user marker 9004
+    # 9001 already collected by collectAvailableMarkers: no drone left, no ship read
+    "collectMiningDronesWithTravel": ("GET /GalaxyService/ListStarSystemMarkersAndUserMarkers",),
     "listActiveMarketplaceMessages": ("GET /MessageService/ListActiveMarketplaceMessages5",),
     "getMessages": ("GET /MessageService/ListSystemMessagesForUser3",
                     "POST /MessageService/CollectReward2",  # 8001 starbux:5 (8002 gas: nothing)
@@ -496,12 +498,13 @@ EXPECTED_STEP_MUTATIONS = {  # manageTraining is owned by EXPECTED_TRAINING
                                                                      "clientDateTime": N}),),
     "collectDailyReward": (
         ("POST", "/UserService/CollectDailyReward2", {"dailyRewardStatus": "Box", "argument": "3", "accessToken": T}),),
+    # galaxy-marker-location-and-travel-safety: drone 9001 is one of the account's markers at the ship's star system,
+    # so collectAvailableMarkers collects it (listing order: 9001, then 9004) and the drone step sends nothing.
     "collectAvailableMarkers": (
-        ("POST", "/GalaxyService/CollectMarker2", {"starSystemMarkerId": "9004", "clientDateTime": N, "checksum": C,
-                                                   "accessToken": T}),),
-    "collectMiningDronesWithTravel": (
         ("POST", "/GalaxyService/CollectMarker2", {"starSystemMarkerId": "9001", "clientDateTime": N, "checksum": C,
-                                                   "accessToken": T}),),
+                                                   "accessToken": T}),
+        ("POST", "/GalaxyService/CollectMarker2", {"starSystemMarkerId": "9004", "clientDateTime": N, "checksum": C,
+                                                   "accessToken": T})),
     "getMessages": (
         ("POST", "/MessageService/CollectReward2", {"messageId": "8001", "clientDateTime": N, "checksum": C,
                                                     "accessToken": T}),
@@ -523,18 +526,21 @@ EXPECTED_CHECKSUMS = [
     ("/UserService/DeviceLogin17", "854c945565736ec6869ea7361e4cc5ac"),
     ("/UserService/HeartBeat4", "144"),
     ("/ShopService/PurchaseCatalog2", "e50ffedf21403100334f3077d51e7a35"),
-    ("/GalaxyService/CollectMarker2", "a5facf18fc820b8bc296f9dd0fc9b3f3"),  # user marker 9004
+    # galaxy-marker-location-and-travel-safety: 9001 is now collected first, by collectAvailableMarkers
     ("/GalaxyService/CollectMarker2", "14c5560d328fe2a56702b41eb4addd2e"),  # drone 9001
+    ("/GalaxyService/CollectMarker2", "a5facf18fc820b8bc296f9dd0fc9b3f3"),  # user marker 9004
     ("/MessageService/CollectReward2", "144"),
 ]
 # State after the default run. Trace: credits 1200 - 1000 pod + 10 task 7001 + 5 message 8001 = 215; mineral 60000
-# - 20000 room 104 + 1000 daily reward + 500 user marker 9004 + 500 drone 9001 = 42000; gas 40000 - 2000 research 10 = 38000.
+# - 20000 room 104 + 1000 daily reward + 500 drone 9001 + 500 user marker 9004 = 42000 (9001 and 9004 are the account's
+# markers at the ship's star system); gas 40000 - 2000 research 10 = 38000.
 EXPECTED_ECONOMY = {
     "credits": 215,
     "daily_reward_status": "1",
     "tasks_collected": ["7001", "7003"],  # 7003 already collected; 7004 (4 of 2) never is: PINNED(TASK1)
     "messages": {"8001": (True, False), "8002": (False, False), "8003": (False, True)},  # (collected, actioned)
-    "markers_collected": ["9001", "9002", "9004"],  # 9002 already collected; 9004 is a user marker (M1 fixed)
+    # 9002 already collected; 9001 and 9004 are the account's markers at the ship's star system
+    "markers_collected": ["9001", "9002", "9004"],
 }
 EXPECTED_SHIP = {
     "rooms": {"101": ("1", "Normal", None), "102": ("30", "Normal", None), "103": ("31", "Normal", None),
@@ -684,7 +690,7 @@ class DailyRunGoldenTests(unittest.TestCase):
         for name, room in (("Galactic Succubus", "Galaxy Gym"), ("Delish", "GYM"), ("Galactic Sprite", "Lunar College")):
             with self.subTest(name=name):
                 self.assertIn(f"] Completed training for {name} in {room} with Hp +2\n", self.daily.log)
-        self.assertIn("INFO [SyntheticCaptain] Collected mining drone 9001\n", self.daily.log)
+        self.assertIn("INFO [SyntheticCaptain] Collected marker 9001\n", self.daily.log)
         assert_reports_match_server(self, self.daily)
 
     def test_steps_without_requests_still_run_and_log(self):
@@ -967,16 +973,20 @@ class DailyRunFailureContinuationTests(NeedsHealthyBaseline):
             self.assertEqual(daily.traffic_by_step()[step], expected[step], step)
 
     def test_rejected_drone_collect_is_reported_as_a_failure_and_keeps_exit_zero(self):
-        fake = FakePss(default_world())
-        # Aimed at the drone: since the M1 fix, collectAvailableMarkers sends CollectMarker2 for user marker 9004 first.
+        world = default_world()
+        # A distant drone of the account's (drone 9001, in the ship's own system, goes to collectAvailableMarkers).
+        world.markers.append(Marker("9005", "77", user_marker=True))
+        world.travel_seconds = 0  # arrives at once: no wait, so later steps keep the baseline's literal timestamps
+        fake = FakePss(world)
         fault = fake.fail("/GalaxyService/CollectMarker2", error="Marker already collected",
-                          when=lambda p: p.get("starSystemMarkerId") == "9001")
+                          when=lambda p: p.get("starSystemMarkerId") == "9005")
         daily = run_daily(fake)
         self.assertEqual((daily.code, fault.hits), (0, 1), daily.log[-2000:])  # a drone is not a fatal step
-        self.assertTrue(fake.state.marker("9004").collected)  # the user marker before it is unaffected
-        self.assertIn("CollectMiningDrone(9001) returned False\n", daily.log)
-        self.assertNotIn("Collected mining drone 9001", daily.log)
-        self.assertFalse(fake.state.marker("9001").collected)
+        self.assertTrue(fake.state.marker("9001").collected)  # the markers collected before it are unaffected
+        self.assertTrue(fake.state.marker("9004").collected)
+        self.assertIn("CollectMiningDrone(9005) returned False\n", daily.log)
+        self.assertNotIn("Collected mining drone 9005", daily.log)
+        self.assertFalse(fake.state.marker("9005").collected)
         assert_reports_match_server(self, daily)
         expected = baseline().traffic_by_step()
         for step in steps_after("collectMiningDronesWithTravel"):
@@ -1222,35 +1232,117 @@ class DailyRunVariantTests(NeedsHealthyBaseline):
         self.assertNotIn(world.account.password, repr(daily.fake.requests))
         assert_protocol_clean(self, daily.fake)
 
-    def test_drone_in_another_star_system_travels_and_speeds_up_without_sleeping(self):
+    def test_drone_in_another_star_system_travels_and_waits_without_a_speed_up(self):
         world = default_world()
-        world.markers.append(Marker("9005", "77"))
-        world.travel_seconds = 120  # under 5 minutes: SpeedUpTravelling
+        world.markers.append(Marker("9005", "77", user_marker=True))
+        world.travel_seconds = 120  # under 5 minutes: still waited for, never sped up
         daily = run_daily(FakePss(world))
         self.assertEqual(daily.code, 0, daily.log[-2000:])
+        # SpeedUpTravelling removed: it may be a starbux rush (galaxy-marker-location-and-travel-safety). Drone 9001,
+        # in the ship's own system, was already collected by collectAvailableMarkers. After the wait a second ship read
+        # confirms the ship is at 77 (not travelling) before the collect.
         self.assertEqual(daily.paths_by_step()["collectMiningDronesWithTravel"], (
             "GET /GalaxyService/ListStarSystemMarkersAndUserMarkers", "GET /ShipService/GetShipByUserId",
-            "POST /GalaxyService/CollectMarker2", "POST /GalaxyService/GoTo", "POST /GalaxyService/SpeedUpTravelling",
-            "POST /GalaxyService/CollectMarker2"))
+            "POST /GalaxyService/GoTo", "GET /ShipService/GetShipByUserId", "POST /GalaxyService/CollectMarker2"))
         goto = next(params for _, path, params in daily.fake.requests if path.endswith("/GoTo"))
         self.assertEqual((goto["starSystemId"], goto["clientDateTime"]), ("77", N))
-        self.assertEqual((daily.fake.clock.sleeps, daily.fake.now), ([], FAKE_EPOCH))
+        self.assertEqual((daily.fake.clock.sleeps, daily.fake.now), ([15] * 8, FAKE_EPOCH + 120 * SECOND))
         self.assertEqual((world.ship.star_system_id, world.marker("9005").collected), ("77", True))
+        self.assertNotIn("SpeedUpTravelling", daily.log)
+        assert_reports_match_server(self, daily)
         assert_protocol_clean(self, daily.fake)
 
-    def test_distant_drone_waits_on_the_fake_clock_and_collects_anyway(self):
+    def test_distant_drone_that_does_not_arrive_in_time_is_not_collected(self):
         world = default_world()
-        world.markers.append(Marker("9005", "77"))
-        world.travel_seconds = 600  # 10 minutes: no speed-up, poll every 15 s for up to 300 s
+        world.markers.append(Marker("9005", "77", user_marker=True))
+        world.travel_seconds = 600  # 10 minutes: poll every 15 s for up to 300 s, then give up
         started = time.monotonic()
         daily = run_daily(FakePss(world))
         self.assertLess(time.monotonic() - started, 5.0)  # 300 s of sleeps, none real
         self.assertEqual(daily.code, 0, daily.log[-2000:])
         self.assertEqual(daily.fake.clock.sleeps, [15] * 20)
         self.assertEqual(daily.fake.now, FAKE_EPOCH + datetime.timedelta(seconds=300))
+        self.assertEqual(daily.paths_by_step()["collectMiningDronesWithTravel"], (
+            "GET /GalaxyService/ListStarSystemMarkersAndUserMarkers", "GET /ShipService/GetShipByUserId",
+            "POST /GalaxyService/GoTo"))  # no CollectMarker2 while the ship is in transit
         self.assertNotIn("POST /GalaxyService/SpeedUpTravelling", daily.fake.paths())
         self.assertIn("waitForArrival timed out after 300s", daily.log)
-        self.assertTrue(world.marker("9005").collected)  # "attempting collection anyway"
+        self.assertIn("INFO [SyntheticCaptain] Ship has not arrived at StarSystem 77 for drone 9005; not collecting, "
+                      "and no more drone travel this run\n", daily.log)
+        self.assertFalse(world.marker("9005").collected)
+        self.assertNotIn("attempting collection anyway", daily.log)
+        self.assertNotIn("You must be at this star system", daily.log)
+        assert_reports_match_server(self, daily)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_account_markers_elsewhere_send_one_info_line_not_five_errors(self):
+        # Regression for the live loop (owner, 2026-11-29: 668 location refusals, 5 per run, nothing collected):
+        # five of the account's markers in another star system are skipped with one INFO line, never requested.
+        world = default_world()
+        ids = ["9101", "9102", "9103", "9104", "9105"]
+        world.markers += [Marker(marker_id, "77", "Event", user_marker=True) for marker_id in ids]
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertEqual(daily.paths_by_step()["collectAvailableMarkers"],
+                         baseline().paths_by_step()["collectAvailableMarkers"])
+        sent = [params["starSystemMarkerId"] for _, path, params in daily.fake.requests
+                if path.endswith("/CollectMarker2")]
+        self.assertEqual(sent, ["9001", "9004"])
+        summary = [line for line in daily.log.splitlines() if "galaxy marker(s)" in line and "Skipped" in line]
+        self.assertEqual(summary, ["INFO [SyntheticCaptain] Skipped 5 galaxy marker(s) not at the ship's star system "
+                                   "42: 5 at another star system, 0 with no known star system"])
+        errors = [line for line in daily.log.splitlines() if line.startswith("ERROR ")]
+        self.assertEqual([line for line in errors if "CollectMarker2" in line], [])
+        self.assertNotIn("You must be at this star system", daily.log)
+        self.assertFalse(any(world.marker(marker_id).collected for marker_id in ids))
+        self.assert_other_steps_match_baseline(daily)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_an_account_marker_with_no_star_system_marker_is_counted_not_collected(self):
+        # A UserMarker with no StarSystemMarker to place it (star_listed=False), in the ship's own system 42: the client
+        # cannot know where it is, so it is never requested and is counted once as having no known star system.
+        world = default_world()
+        world.markers.append(Marker("9010", "42", user_marker=True, star_listed=False))
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        sent = [params["starSystemMarkerId"] for _, path, params in daily.fake.requests
+                if path.endswith("/CollectMarker2")]
+        self.assertEqual(sent, ["9001", "9004"])
+        self.assertFalse(world.marker("9010").collected)
+        summary = [line for line in daily.log.splitlines() if "galaxy marker(s)" in line and "Skipped" in line]
+        self.assertEqual(summary, ["INFO [SyntheticCaptain] Skipped 1 galaxy marker(s) not at the ship's star system "
+                                   "42: 0 at another star system, 1 with no known star system"])
+        self.assertNotIn("You must be at this star system", daily.log)
+        self.assertNotIn("Ignored", daily.log)  # not a mining StarSystemMarker: findMiningDrones never sees it
+        self.assert_other_steps_match_baseline(daily)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_another_accounts_mining_marker_is_neither_travelled_to_nor_collected(self):
+        world = default_world()
+        world.markers.append(Marker("9006", "77"))  # a Mining StarSystemMarker that is not one of the account's
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertNotIn("POST /GalaxyService/GoTo", daily.fake.paths())
+        self.assertEqual(daily.paths_by_step()["collectMiningDronesWithTravel"],
+                         ("GET /GalaxyService/ListStarSystemMarkersAndUserMarkers",))
+        self.assertFalse(world.marker("9006").collected)
+        self.assertIn("INFO [SyntheticCaptain] Ignored 1 mining marker(s): 1 not deployed by this account, 0 with no "
+                      "known star system\n", daily.log)
+        self.assert_other_steps_match_baseline(daily)
+        assert_protocol_clean(self, daily.fake)
+
+    def test_a_travelling_ship_collects_no_markers_or_drones(self):
+        world = default_world()
+        world.ship.arrival = FAKE_EPOCH + datetime.timedelta(minutes=10)  # still on its way to star system 42
+        daily = run_daily(FakePss(world))
+        self.assertEqual(daily.code, 0, daily.log[-2000:])
+        self.assertNotIn("POST /GalaxyService/CollectMarker2", daily.fake.paths())
+        self.assertNotIn("POST /GalaxyService/GoTo", daily.fake.paths())
+        self.assertIn("INFO [SyntheticCaptain] Skipped 2 galaxy marker(s): the ship is travelling\n", daily.log)
+        self.assertIn("INFO [SyntheticCaptain] Ship is travelling; no drone travel or collection this run\n", daily.log)
+        self.assertFalse(world.marker("9001").collected or world.marker("9004").collected)
+        self.assertEqual(daily.fake.clock.sleeps, [])
+        self.assert_other_steps_match_baseline(daily, "collectAvailableMarkers", "collectMiningDronesWithTravel")
         assert_protocol_clean(self, daily.fake)
 
     def test_heartbeat_a_day_and_30_seconds_old_is_also_skipped(self):
@@ -1634,8 +1726,9 @@ class NonUtcHostTests(NeedsHealthyBaseline):
     """The default world on a developer laptop whose clock is not UTC.
 
     The server speaks UTC (every date it sends, every date production must send), so a correct client decides exactly
-    as on the UTC host the goldens use. Decisions that read local time instead are pinned: TZ1 (crew upgrades) and TZ2
-    (drone travel, in its own world). Everything else, training included, must equal the UTC baseline.
+    as on the UTC host the goldens use. Decisions that read local time instead are pinned: TZ1 (crew upgrades). Drone
+    travel (TZ2, fixed by galaxy-marker-location-and-travel-safety) is checked in its own world. Everything else,
+    training included, must equal the UTC baseline.
     """
 
     def test_the_host_clock_is_local_but_every_date_sent_is_utc(self):
@@ -1695,32 +1788,29 @@ class NonUtcHostTests(NeedsHealthyBaseline):
         self.assertEqual(upgrades(east), expected)  # PINNED(TZ1)
         self.assertEqual((east.code, east.fake.state.character("1012").level), (0, 1))  # PINNED(TZ1)
 
-    def test_drone_travel_compares_the_utc_arrival_with_local_time(self):
+    def test_drone_travel_waits_for_the_utc_arrival_on_every_host(self):
+        # Regression (TZ2, fixed by galaxy-marker-location-and-travel-safety): waitForArrival compared the server's UTC
+        # arrival with local time, so a UTC-5 host timed out and a UTC+9 host collected before the ship arrived.
         def drone_run(offset) -> DailyRun:
             world = default_world()
-            world.markers.append(Marker("9005", "77"))
-            world.travel_seconds = 120  # under 5 minutes: a UTC host speeds the trip up
+            world.markers.append(Marker("9005", "77", user_marker=True))
+            world.travel_seconds = 120
             return run_daily(FakePss(world, local_offset=offset))
 
-        utc, west, east = drone_run(HOST_UTC), drone_run(HOST_UTC_MINUS_5), drone_run(HOST_UTC_PLUS_9)
-        travel = ("POST /GalaxyService/GoTo", "POST /GalaxyService/SpeedUpTravelling",
-                  "POST /GalaxyService/CollectMarker2")
-        self.assertEqual(utc.paths_by_step()["collectMiningDronesWithTravel"][-3:], travel)
-        self.assertEqual(utc.fake.clock.sleeps, [])
-        for daily in (utc, west, east):
-            self.assertEqual((daily.code, daily.fake.state.marker("9005").collected), (0, True))
-            assert_protocol_clean(self, daily.fake)
-        # UTC-5: the 120 s trip looks 5 h long, so it is never sped up; the client polls 20 x 15 s, times out and
-        # collects anyway. A fix flips this to the UTC run (SpeedUpTravelling, no sleeps).
-        self.assertNotIn("POST /GalaxyService/SpeedUpTravelling", west.fake.paths())  # PINNED(TZ2)
-        self.assertEqual(west.fake.clock.sleeps, [15] * 20)  # PINNED(TZ2)
-        self.assertIn("waitForArrival timed out after 300s", west.log)  # PINNED(TZ2)
-        # UTC+9: the arrival looks 9 h past, so the drone is collected at once, 120 s before the ship arrives. A fix
-        # flips this to the UTC run.
-        self.assertNotIn("POST /GalaxyService/SpeedUpTravelling", east.fake.paths())  # PINNED(TZ2)
-        self.assertEqual(east.fake.clock.sleeps, [])  # PINNED(TZ2)
-        self.assertEqual(east.fake.state.ship.arrival, east.fake.now + datetime.timedelta(seconds=120))  # PINNED(TZ2)
-        self.assertIn("Ship already arrived", east.log)  # PINNED(TZ2)
+        for host, offset in (("UTC", HOST_UTC), ("UTC-5", HOST_UTC_MINUS_5), ("UTC+9", HOST_UTC_PLUS_9)):
+            with self.subTest(host=host):
+                daily = drone_run(offset)
+                self.assertEqual(daily.code, 0, daily.log[-2000:])
+                self.assertEqual(daily.paths_by_step()["collectMiningDronesWithTravel"][-3:],
+                                 ("POST /GalaxyService/GoTo", "GET /ShipService/GetShipByUserId",  # arrival confirmed
+                                  "POST /GalaxyService/CollectMarker2"))
+                self.assertEqual(daily.fake.clock.sleeps, [15] * 8)  # 120 s, polled every 15 s
+                self.assertNotIn("POST /GalaxyService/SpeedUpTravelling", daily.fake.paths())
+                self.assertTrue(daily.fake.state.marker("9005").collected)
+                self.assertNotIn("Ship already arrived", daily.log)
+                self.assertNotIn("You must be at this star system", daily.log)
+                assert_reports_match_server(self, daily)
+                assert_protocol_clean(self, daily.fake)
 
 
 class HarnessTests(unittest.TestCase):

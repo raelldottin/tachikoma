@@ -21,6 +21,7 @@ from sdk.client import (
     DAILY_REWARD_ALREADY_COLLECTED,
     EXPECTED_REFUSALS,
     FREE_STARBUX_REFUSED,
+    MARKER_NOT_AT_STAR_SYSTEM,
     ROOM_UPGRADE_BLOCKERS,
     SHIP_UPGRADE_REQUIRED,
     Client,
@@ -1511,12 +1512,17 @@ class TestExitCodeAggregation(unittest.TestCase):
 # typo in the fake cannot hide a client bug.
 LIVE_DAILY = '<CollectDailyReward errorMessage="You already collected this reward."/>'
 LIVE_STARBUX = '<AddStarbux errorMessage="An error occurred."/>'
+# galaxy-marker-location-and-travel-safety: the owner's live CollectMarker2 refusal (2026-11-29, pss5), text only.
+MARKER_TEXT = "You must be at this star system to collect your marker."
+LIVE_MARKER = f'<CollectMarker errorMessage="{MARKER_TEXT}"/>'
 BOOST_TEXT = "Boost amount has to be at least 5 minutes."
 PSS = "https://api.pixelstarships.com"
 DAILY_URL = (f"{PSS}/UserService/CollectDailyReward2?dailyRewardStatus=Box&argument=3"
              f"&accessToken={SYNTHETIC_ACCESS_TOKEN}")
 STARBUX_URL = (f"{PSS}/UserService/AddStarbux2?quantity=2&clientDateTime=2026-11-29T01:02:03&checksum=abc123"
                f"&accessToken={SYNTHETIC_ACCESS_TOKEN}")
+MARKER_URL = (f"{PSS}/GalaxyService/CollectMarker2?starSystemMarkerId=9001&clientDateTime=2026-11-29T01:02:03"
+              f"&checksum=abc123&accessToken={SYNTHETIC_ACCESS_TOKEN}")
 BOOST_URLS = {
     "SpeedUpResearchUsingBoostGauge": f"{PSS}/ResearchService/SpeedUpResearchUsingBoostGauge?researchId=501"
                                       f"&accessToken={SYNTHETIC_ACCESS_TOKEN}&clientDateTime=2026-11-29T01:02:03",
@@ -1543,7 +1549,10 @@ class ExpectedRefusalTests(unittest.TestCase):
                 (STARBUX_URL, LIVE_STARBUX, FREE_STARBUX_REFUSED),
                 (STARBUX_URL, LIVE_STARBUX.encode(), FREE_STARBUX_REFUSED),
                 (DAILY_URL, '<UserService><CollectDailyReward errorMessage="You already collected this reward."/>'
-                            "</UserService>", DAILY_REWARD_ALREADY_COLLECTED)]
+                            "</UserService>", DAILY_REWARD_ALREADY_COLLECTED),
+                (MARKER_URL, LIVE_MARKER, MARKER_NOT_AT_STAR_SYSTEM),
+                (MARKER_URL, LIVE_MARKER.encode(), MARKER_NOT_AT_STAR_SYSTEM),
+                (MARKER_URL, f"<GalaxyService>{LIVE_MARKER}</GalaxyService>", MARKER_NOT_AT_STAR_SYSTEM)]
         for element, url in BOOST_URLS.items():
             service = BOOST_SERVICES[element]
             rows += [(url, live_boost(element), BOOST_AMOUNT_TOO_LOW),
@@ -1574,6 +1583,11 @@ class ExpectedRefusalTests(unittest.TestCase):
             (STARBUX_URL, '<AddStarbux errorMessage="An error occurred"/>'),
             (STARBUX_URL, '<AddStarbux errorMessage="An error occurred. Please retry."/>'),
             (STARBUX_URL, '<AddStarbux errorMessage="An Error occurred."/>'),
+            (MARKER_URL, '<CollectMarker errorMessage="You must be at this star system to collect your marker"/>'),
+            (MARKER_URL, '<CollectMarker errorMessage="You must be at this star system to collect your marker. "/>'),
+            (MARKER_URL, f'<CollectMarker errorMessage="{MARKER_TEXT.lower()}"/>'),
+            (MARKER_URL, f'<CollectMarker errorMessage="{MARKER_TEXT} Travel there first."/>'),
+            (MARKER_URL, '<CollectMarker errorMessage="You must be at this star system"/>'),
         ]
         for url, body in rows:
             with self.subTest(body=body):
@@ -1590,6 +1604,14 @@ class ExpectedRefusalTests(unittest.TestCase):
                 with self.subTest(body=body):
                     refusal = expected_refusal(url, body)
                     self.assertEqual(getattr(refusal, "name", None), name)
+
+    def test_the_marker_location_rule_accepts_any_error_code(self):
+        # The owner quoted only the CollectMarker2 refusal's text, so its errorCode (or its absence) is not matched.
+        for code in ("1", "0", "100", "", None):
+            attribute = "" if code is None else f' errorCode="{code}"'
+            body = f'<GalaxyService><CollectMarker{attribute} errorMessage="{MARKER_TEXT}"/></GalaxyService>'
+            with self.subTest(body=body):
+                self.assertEqual(getattr(expected_refusal(MARKER_URL, body), "name", None), MARKER_NOT_AT_STAR_SYSTEM)
 
     def test_the_boost_rule_requires_error_code_100(self):
         for element, url in BOOST_URLS.items():
@@ -1619,6 +1641,10 @@ class ExpectedRefusalTests(unittest.TestCase):
             (f"{PSS}/Other/UserService/AddStarbux2?quantity=1", LIVE_STARBUX),
             (f"{PSS}/MessageService/Redirect?next=/UserService/AddStarbux2", LIVE_STARBUX),
             (f"{PSS}/MessageService/Redirect?next=/UserService/CollectDailyReward2", LIVE_DAILY),
+            (f"{PSS}/GalaxyService/GoTo?starSystemId=77&accessToken={SYNTHETIC_ACCESS_TOKEN}", LIVE_MARKER),
+            (f"{PSS}/GalaxyService/UpdateMarkerMovement?accessToken={SYNTHETIC_ACCESS_TOKEN}", LIVE_MARKER),
+            (f"{PSS}/GalaxyService/CollectMarker2Extra?starSystemMarkerId=9001", LIVE_MARKER),
+            (MARKER_URL, LIVE_STARBUX),
         ]
         for url, body in rows:
             with self.subTest(url=url, body=body):
@@ -1670,7 +1696,8 @@ class ExpectedRefusalTests(unittest.TestCase):
 
     def test_the_table_names_each_refusal_once(self):
         self.assertEqual(sorted(rule.name for rule in EXPECTED_REFUSALS),
-                         sorted({BOOST_AMOUNT_TOO_LOW, DAILY_REWARD_ALREADY_COLLECTED, FREE_STARBUX_REFUSED}))
+                         sorted({BOOST_AMOUNT_TOO_LOW, DAILY_REWARD_ALREADY_COLLECTED, FREE_STARBUX_REFUSED,
+                                 MARKER_NOT_AT_STAR_SYSTEM}))
 
 
 PRIVATE_INFO = {"@Name": "SecretCaptain", "@Id": "USER-77", "@Email": "c@example.invalid"}
@@ -1717,7 +1744,11 @@ class RequestRefusalLoggingTests(unittest.TestCase):
                 (DAILY_URL, '<CollectDailyReward errorCode="1" errorMessage="You already collected this reward."/>',
                  "/UserService/CollectDailyReward2", "You already collected this reward."),
                 (STARBUX_URL, '<AddStarbux errorCode="7" errorMessage="An error occurred."/>',
-                 "/UserService/AddStarbux2", "An error occurred."))
+                 "/UserService/AddStarbux2", "An error occurred."),
+                (MARKER_URL, LIVE_MARKER, "/GalaxyService/CollectMarker2", MARKER_TEXT),
+                (MARKER_URL,
+                 f'<GalaxyService><CollectMarker errorCode="1" errorMessage="{MARKER_TEXT}"/></GalaxyService>',
+                 "/GalaxyService/CollectMarker2", MARKER_TEXT))
         for url, body, path, text in rows:
             with self.subTest(path=path):
                 client = plain_client(**{"@DailyRewardStatus": "1", "@FreeStarbuxReceivedToday": "4",
@@ -1772,7 +1803,8 @@ class RequestRefusalLoggingTests(unittest.TestCase):
                             'errorMessage="You already collected this reward"/></UserService>'),
                 (BOOST_URLS["SpeedUpResearchUsingBoostGauge"],
                  f'<SpeedUpResearchUsingBoostGauge errorCode="1" errorMessage="{BOOST_TEXT}"/>'),
-                (STARBUX_URL, '<AddStarbux errorMessage="An error occurred"/>'))
+                (STARBUX_URL, '<AddStarbux errorMessage="An error occurred"/>'),
+                (MARKER_URL, '<CollectMarker errorMessage="You must be at this star system to collect your marker"/>'))
         for url, body in rows:
             with self.subTest(body=body):
                 client = plain_client(**{"@BoostAmount": "3"})

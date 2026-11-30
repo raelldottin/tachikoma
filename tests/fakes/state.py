@@ -254,7 +254,10 @@ class Marker:
     reward: str = "mineral:500"
     mission_design_id: str = "0"
     mission_event_id: str = "0"
-    user_marker: bool = False  # True: emitted under UserMarkers instead of StarSystemMarkers
+    # True: the account's own marker, listed under StarSystemMarkers AND UserMarkers with the same id (one record makes
+    # the pair, so the client must join the two lists to place it).
+    user_marker: bool = False
+    star_listed: bool = True  # False: no StarSystemMarker (a UserMarker the client cannot place); needs user_marker
 
 
 @dataclass
@@ -412,6 +415,9 @@ class World:
                 check(f"prestige recipe {recipe}", "character design", design_id)
         for task in self.tasks:
             check(f"task {task.design_id}", "task design", task.design_id, "design")
+        for marker in self.markers:
+            if not marker.star_listed and not marker.user_marker:
+                problems.append(f"marker {marker.id}: listed nowhere (star_listed=False needs user_marker=True)")
         for kind, rows in (("character", self.characters), ("room", self.rooms), ("item", self.items),
                            ("marker", self.markers), ("message", self.messages), ("room design", self.room_designs),
                            ("research design", self.research_designs), ("character design", self.character_designs),
@@ -644,6 +650,10 @@ def default_world() -> World:
 
     The conditions it covers only on one side (free starbux at the cap, drones in the ship's own star system, a
     heartbeat 5 minutes old) are covered by variant worlds in tests/test_daily_run_offline_e2e.py.
+
+    Markers, all in the ship's star system 42: 9001 is the account's mining drone and 9004 the account's Event marker
+    (both listed as StarSystemMarker and UserMarker); 9002 is a collected drone and 9003 an Event marker that is not the
+    account's.
     """
     bench_press = "3"
     characters = []
@@ -671,8 +681,8 @@ def default_world() -> World:
         task_designs=[TaskDesign("7001", "Collect drones", 5), TaskDesign("7002", "Win battles", 10),
                       TaskDesign("7003", "Train crew", 3), TaskDesign("7004", "Upgrade rooms", 2)],
         tasks=[Task("7001", 5), Task("7002", 3), Task("7003", 3, collected=True), Task("7004", 4)],
-        markers=[Marker("9001", "42"), Marker("9002", "42", collected=True), Marker("9003", "42", "Event"),
-                 Marker("9004", "42", user_marker=True)],
+        markers=[Marker("9001", "42", user_marker=True), Marker("9002", "42", collected=True),
+                 Marker("9003", "42", "Event"), Marker("9004", "42", "Event", user_marker=True)],
         messages=[Message("8001", "Daily gift", "starbux:5"), Message("8002", "Gas refund", "gas:100"),
                   Message("8003", "Welcome back", "None")],
         market_listings=[MarketListing("8501", "Scrap Metal x10", "starbux:120")],

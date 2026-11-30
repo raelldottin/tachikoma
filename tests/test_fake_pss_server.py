@@ -21,6 +21,7 @@ from tests.fakes.pss_server import (
     FAKE_ERROR_STATUS,
     HOST_UTC_MINUS_5,
     HOST_UTC_PLUS_9,
+    MARKER_LOCATION_REFUSAL,
     ROOM_LIMIT_TEXT,
     ROUTES,
     FakePss,
@@ -33,6 +34,7 @@ from tests.fakes.state import (
     Character,
     CharacterDesign,
     MarketListing,
+    Marker,
     Research,
     ResearchDesign,
     Room,
@@ -370,6 +372,58 @@ class StateTransitionTests(FakeTestCase):
         self.assertEqual(self.error_of(reply), "Marker already collected")
         self.assertEqual(self.fake.state.resources.mineral, 60500)
 
+    def test_collect_marker_refuses_a_marker_at_another_star_system(self):
+        # galaxy-marker-location-and-travel-safety: the live refusal text, a game rule (not a protocol violation).
+        self.fake.state.markers.append(Marker("9005", "77", user_marker=True))
+        reply = self.call("POST", "/GalaxyService/CollectMarker2", starSystemMarkerId="9005")
+        self.assertEqual(self.error_of(reply), "You must be at this star system to collect your marker.")
+        self.assertEqual(self.error_of(reply), MARKER_LOCATION_REFUSAL)
+        self.assertEqual(self.fake.violations, [])
+        self.assertFalse(self.fake.state.marker("9005").collected)
+        self.assertEqual(self.fake.state.resources.mineral, 60000)
+
+    def test_collect_marker_for_a_marker_that_is_not_the_accounts_is_a_violation(self):
+        # galaxy-marker-location-and-travel-safety: production only collects its own (UserMarker) markers. 9003 is
+        # uncollected at the ship's system, 9002 is collected there too, 9006 is elsewhere: none is the account's.
+        self.fake.state.markers.append(Marker("9006", "77"))
+        for marker_id in ("9003", "9002", "9006"):
+            with self.subTest(marker=marker_id):
+                before = len(self.fake.violations)
+                reply = self.call("POST", "/GalaxyService/CollectMarker2", starSystemMarkerId=marker_id)
+                self.assertIsNotNone(self.error_of(reply))
+                self.assertEqual(len(self.fake.violations), before + 1)
+                self.assertIn(marker_id, self.fake.violations[-1])
+                self.assertIn("not the account's", self.fake.violations[-1])
+        self.assertEqual([self.fake.state.marker(m).collected for m in ("9003", "9002", "9006")],
+                         [False, True, False])
+        self.assertEqual(self.fake.state.resources.mineral, 60000)
+
+    def test_collect_marker_refuses_while_the_ship_is_travelling_and_accepts_on_arrival(self):
+        self.fake.state.markers.append(Marker("9005", "77", user_marker=True))
+        self.assertIsNone(self.error_of(self.call("POST", "/GalaxyService/GoTo", starSystemId="77")))
+        reply = self.call("POST", "/GalaxyService/CollectMarker2", starSystemMarkerId="9005")
+        self.assertEqual(self.error_of(reply), MARKER_LOCATION_REFUSAL)
+        self.assertFalse(self.fake.state.marker("9005").collected)
+        self.fake.clock.advance(seconds=self.fake.state.travel_seconds)
+        reply = self.call("POST", "/GalaxyService/CollectMarker2", starSystemMarkerId="9005")
+        self.assertIsNone(self.error_of(reply))
+        self.assertTrue(self.fake.state.marker("9005").collected)
+        self.assertEqual(self.fake.state.resources.mineral, 60500)
+        self.assertEqual(self.fake.violations, [])
+
+    def test_go_to_while_the_ship_is_travelling_is_a_violation_and_does_not_redirect_it(self):
+        # galaxy-marker-location-and-travel-safety: the client must never redirect a ship in mid-flight, so a second
+        # GoTo before the arrival fails the run's protocol check (no live refusal text is known).
+        self.assertIsNone(self.error_of(self.call("POST", "/GalaxyService/GoTo", starSystemId="77")))
+        arrival = self.fake.state.ship.arrival
+        self.call("POST", "/GalaxyService/GoTo", starSystemId="78")
+        self.assertEqual(len(self.fake.violations), 1)
+        self.assertIn("travelling", self.fake.violations[0])
+        self.assertEqual((self.fake.state.ship.star_system_id, self.fake.state.ship.arrival), ("77", arrival))
+        self.fake.clock.advance(seconds=self.fake.state.travel_seconds)  # arrived: a new trip is fine
+        self.assertIsNone(self.error_of(self.call("POST", "/GalaxyService/GoTo", starSystemId="78")))
+        self.assertEqual((self.fake.state.ship.star_system_id, len(self.fake.violations)), ("78", 1))
+
     def test_upgrade_room_deducts_cost_sets_upgrading_rejects_unaffordable_and_blocks_at_limit(self):
         from sdk.client import ROOM_UPGRADE_BLOCKERS
 
@@ -528,6 +582,7 @@ class ProtocolTests(FakeTestCase):
                 self.assertIn("9999" if "9999" in params.values() else "None", self.fake.violations[-1])
 
     def test_game_rule_refusals_are_errors_not_violations(self):
+        self.fake.state.marker("9002").user_marker = True  # the account's own collected marker: a game rule refusal
         cases = (
             ("POST", "/TrainingService/FinishTraining", {"characterId": "1004"}, "No training to finish"),
             ("POST", "/TrainingService/AddTraining", {"trainingDesignId": "3", "characterId": "1009",
@@ -1167,7 +1222,7 @@ EXACT_PATHS = (
     ("GET", "/GalaxyService/ListStarSystemMarkersAndUserMarkers", {},
      "GalaxyService/ListStarSystemMarkersAndUserMarkers/StarSystemMarkers/StarSystemMarker"),
     ("GET", "/GalaxyService/ListStarSystemMarkersAndUserMarkers", {},
-     "GalaxyService/ListStarSystemMarkersAndUserMarkers/UserMarkers/UserMarker/@StarSystemMarkerId"),
+     "GalaxyService/ListStarSystemMarkersAndUserMarkers/UserMarkers/UserMarker"),
     ("POST", "/UserService/AddStarbux2", {"quantity": "1", "clientDateTime": NOW, "checksum": "c"},
      "UserService/AddStarbux/User/@FreeStarbuxReceivedToday"),
 )
@@ -1215,11 +1270,15 @@ class ShapeContractTests(FakeTestCase):
         self.assertIn("ResearchService", self.read("GET", "/ResearchService/ListAllResearchDesigns2",
                                                    {"designVersion": "12"}))
 
-    def test_user_markers_sit_under_the_action_element_not_directly_under_galaxy_service(self):
+    def test_user_markers_pair_with_star_system_markers_under_the_action_element(self):
         parsed = self.read("GET", "/GalaxyService/ListStarSystemMarkersAndUserMarkers", {})
         self.assertNotIn("UserMarkers", parsed["GalaxyService"])  # the old M1 defect read it there
         markers = _extract_collection(parsed, "StarSystemMarker")
-        self.assertEqual([m["@StarSystemMarkerId"] for m in markers], ["9001", "9002", "9003"])
+        self.assertEqual([m["@StarSystemMarkerId"] for m in markers], ["9001", "9002", "9003", "9004"])
+        user = _extract_collection(parsed, "UserMarker")
+        self.assertEqual([m["@StarSystemMarkerId"] for m in user], ["9001", "9004"])
+        # A UserMarker names its StarSystemMarker only: a client must join the two lists to place it.
+        self.assertEqual([sorted(m) for m in user], [["@IsCollected", "@StarSystemMarkerId"]] * 2)
 
     def test_research_records_carry_no_name_or_level_unless_set(self):
         rows = _extract_collection(self.read("GET", "/ResearchService/ListAllResearches", {}), "Research")
@@ -1231,14 +1290,25 @@ class ShapeContractTests(FakeTestCase):
         self.read("GET", "/ShipService/GetShipByUserId", {"userId": "0"})
         self.assertEqual(len(self.fake.violations), 2)
 
-    def test_go_to_and_speed_up_move_the_ship_and_report_success(self):
+    def test_go_to_moves_the_ship_and_speed_up_is_a_violation(self):
+        ship_read = ("GET", "/ShipService/GetShipByUserId", {"userId": "700000501", "clientDateTime": NOW})
+        at_rest = walk(self.read(*ship_read), "ShipService/GetShipByUserId/Ship")
+        # A ship at rest carries the live placeholder arrival (tests/fixtures/live_sanitized/rooms/buy_room2.json).
+        self.assertEqual((at_rest["@StarSystemId"], at_rest["@StarSystemArrivalDate"]), ("42", "2000-01-01T00:00:00"))
         goto = self.read("POST", "/GalaxyService/GoTo", {"starSystemId": "77", "clientDateTime": NOW, "checksum": "c"})
         ship = walk(goto, "GalaxyService/GoTo/Ship")
         arrival = FAKE_EPOCH + datetime.timedelta(seconds=self.fake.state.travel_seconds)
         self.assertEqual((ship["@StarSystemId"], ship["@StarSystemArrivalDate"]), ("77", fmt(arrival)))
+        read = walk(self.read(*ship_read), "ShipService/GetShipByUserId/Ship")
+        self.assertEqual((read["@StarSystemId"], read["@StarSystemArrivalDate"]), ("77", fmt(arrival)))
+        self.assertEqual(self.fake.violations, [])
+        # galaxy-marker-location-and-travel-safety: SpeedUpTravelling may be a paid (starbux) rush, so production never
+        # sends it; any world that does is a protocol violation and the ship keeps travelling.
         reply = self.post("/GalaxyService/SpeedUpTravelling", checksum="c", clientDateTime=NOW, accessToken=self.token)
-        self.assertIn("Success", reply.text)
-        self.assertEqual(self.fake.state.ship.arrival, FAKE_EPOCH)
+        self.assertNotIn("Success", reply.text)
+        self.assertEqual(len(self.fake.violations), 1)
+        self.assertIn("SpeedUpTravelling", self.fake.violations[0])
+        self.assertEqual(self.fake.state.ship.arrival, arrival)
 
     def test_add_starbux_caps_at_ten_and_credits_only_what_it_grants(self):
         self.fake.state.account.free_starbux_today = 8
@@ -1294,6 +1364,15 @@ class WorldBuilderTests(unittest.TestCase):
         minimal_world().validate()
         names = {d.name for d in minimal_world().room_designs}
         self.assertTrue({"GYM", "Academy", "Galaxy Gym"} <= names, names)
+
+    def test_a_marker_listed_nowhere_is_inconsistent(self):
+        world = default_world()
+        world.markers.append(Marker("9005", "77", star_listed=False))
+        with self.assertRaisesRegex(ValueError, r"marker 9005: listed nowhere \(star_listed=False needs "
+                                                r"user_marker=True\)"):
+            world.validate()
+        world.markers[-1].user_marker = True  # a UserMarker the client cannot place: valid
+        world.validate()
 
     def test_add_crew_creates_its_design_resolves_the_room_by_name_and_validates(self):
         world = minimal_world()
@@ -1409,6 +1488,22 @@ class RealClientTests(unittest.TestCase):
             "POST /UserService/DeviceLogin17", "POST /UserService/UserEmailPasswordAuthorize4",
             "POST /UserService/DeviceLogin17", "GET /SettingService/GetLatestVersion3",
             "GET /LiveOpsService/GetTodayLiveOps2"])
+        self.assertEqual((fake.violations, fake.unknown), ([], []))
+
+    def test_a_location_refusal_is_logged_at_info_not_error(self):
+        world = default_world()
+        world.markers.append(Marker("9005", "77", user_marker=True))
+        fake = FakePss(world)
+        with self.assertLogs(level="DEBUG") as logs, fake.install():
+            client = self.client()
+            start = len(logs.records)
+            self.assertIs(client.collectMiningDrone("9005"), False)
+        records = logs.records[start:]
+        self.assertEqual([(r.levelname, r.getMessage()) for r in records if r.levelno >= 20], [
+            ("INFO", "Expected refusal from /GalaxyService/CollectMarker2: You must be at this star system to collect "
+                     "your marker. (login values: @DailyRewardStatus=0, @FreeStarbuxReceivedToday=10, "
+                     "@BoostAmount=missing)")])
+        self.assertFalse(fake.state.marker("9005").collected)
         self.assertEqual((fake.violations, fake.unknown), ([], []))
 
     def test_two_clients_in_one_process_share_drones_collected(self):

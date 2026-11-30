@@ -105,9 +105,18 @@ DESIGN_LISTS = (
 )
 
 
-def marker_listing(*user_markers):
-    """A ListStarSystemMarkersAndUserMarkers reply holding ``user_markers``, nested as the server sends it."""
-    return {"GalaxyService": {"ListStarSystemMarkersAndUserMarkers": {"UserMarkers": {"UserMarker": list(user_markers)}}}}
+def marker_listing(*user_markers, star=()):
+    """A ListStarSystemMarkersAndUserMarkers reply holding ``user_markers`` (and the StarSystemMarkers ``star``, which
+    place them), nested as the server sends it."""
+    node = {"UserMarkers": {"UserMarker": list(user_markers)}}
+    if star:
+        node["StarSystemMarkers"] = {"StarSystemMarker": list(star)}
+    return {"GalaxyService": {"ListStarSystemMarkersAndUserMarkers": node}}
+
+
+def star_marker(marker_id, star_system_id, **attributes):
+    return {"@StarSystemMarkerId": marker_id, "@StarSystemId": star_system_id,
+            **{f"@{key}": value for key, value in attributes.items()}}
 
 
 SHIP = {"@ShipLevel": "3"}
@@ -190,16 +199,33 @@ class ClientTestCase(unittest.TestCase):
 
         self.client.listStarSystemMarkersAndUserMarkers = fake_list
 
-    def assert_travels_to_the_drone(self, getShipByUserId):
-        """With one drone at star system 5, the trip there is made and the drone collected."""
+    def ship_at(self, star_system_id, arrival=None):
+        """Make every ship read succeed with the ship at ``star_system_id`` (travelling until ``arrival``, if given)."""
+        ship = {"@StarSystemId": star_system_id}
+        if arrival is not None:
+            ship["@StarSystemArrivalDate"] = arrival
+
+        def read(*args, **kwargs):
+            self.client.shipByUserId = {"ShipService": {"GetShipByUserId": {"Ship": dict(ship)}}}
+            return True
+
+        self.client.getShipByUserId = MagicMock(side_effect=read)
+
+    def assert_neither_travels_nor_collects(self, getShipByUserId):
+        """With one drone at star system 5 and an unreadable ship, no trip is made and nothing is collected.
+
+        galaxy-marker-location-and-travel-safety: a ship whose location cannot be read may be in flight, so a GoTo
+        could redirect it and a collect could be refused (this replaced "the trip is made anyway").
+        """
         self.client.dronesCollected = {}
         self.client.findMiningDrones = MagicMock(return_value=[{"markerId": "9", "starSystemId": "5"}])
         self.client.getShipByUserId = getShipByUserId
         self.client.goToStarSystem = MagicMock(return_value="2026-11-21T00:00:00")
         self.client.waitForArrival = MagicMock(return_value=True)
         self.client.collectMiningDrone = MagicMock(return_value=True)
-        self.assertEqual(self.client.collectMiningDronesWithTravel(), 1)
-        self.client.goToStarSystem.assert_called_once_with("5")
+        self.assertEqual(self.client.collectMiningDronesWithTravel(), 0)
+        self.client.goToStarSystem.assert_not_called()
+        self.client.collectMiningDrone.assert_not_called()
 
 
 class ClientGuardTests(ClientTestCase):
@@ -289,22 +315,59 @@ class SecondReviewFindingTests(ClientTestCase):
 
     def test_markers_nested_under_the_method_node_are_collected(self):
         # The reply nests UserMarkers under <ListStarSystemMarkersAndUserMarkers>, as findMiningDrones reads it.
-        self.listed(marker_listing({"@StarSystemMarkerId": "7"}, {"@StarSystemMarkerId": "8"}))
+        self.listed(marker_listing({"@StarSystemMarkerId": "7"}, {"@StarSystemMarkerId": "8"},
+                                   star=[star_marker("7", "5"), star_marker("8", "5")]))
+        self.ship_at("5")
         self.client.collectMiningDrone = MagicMock(return_value=True)
         self.assertEqual(self.client.collectAvailableMarkers(), 2)
         self.assertEqual([c.args[0] for c in self.client.collectMiningDrone.call_args_list], ["7", "8"])
+
+    def test_user_markers_without_star_system_markers_are_not_collected(self):
+        # A UserMarker the listing does not place has no known star system: collecting it would be refused.
+        self.listed(marker_listing({"@StarSystemMarkerId": "7"}, {"@StarSystemMarkerId": "8"}))
+        self.ship_at("5")
+        self.client.collectMiningDrone = MagicMock(return_value=True)
+        with self.assertLogs(level="INFO") as logs:
+            self.assertIs(self.client.collectAvailableMarkers(), 0)
+        self.client.collectMiningDrone.assert_not_called()
+        self.assertEqual(logs.output, ["INFO:root:[TestCaptain] Skipped 2 galaxy marker(s) not at the ship's star "
+                                       "system 5: 0 at another star system, 2 with no known star system"])
+
+    def test_markers_at_another_star_system_are_not_collected(self):
+        self.listed(marker_listing({"@StarSystemMarkerId": "7"}, {"@StarSystemMarkerId": "8"},
+                                   star=[star_marker("7", "6"), star_marker("8", "5")]))
+        self.ship_at("5")
+        self.client.collectMiningDrone = MagicMock(return_value=True)
+        self.assertEqual(self.client.collectAvailableMarkers(), 1)
+        self.assertEqual([c.args[0] for c in self.client.collectMiningDrone.call_args_list], ["8"])
+
+    def test_a_mining_marker_not_in_the_accounts_user_markers_is_not_a_drone(self):
+        self.listed(marker_listing({"@StarSystemMarkerId": "4"},
+                                   star=[star_marker("3", "5", MarkerType="Mining")]))
+        self.assertEqual(self.client.findMiningDrones(), [])
 
     def test_drone_travel_tolerates_an_empty_ship_reply(self):
         def empty_ship(*args, **kwargs):
             self.client.shipByUserId = {"ShipService": None}
             return False
 
-        self.assert_travels_to_the_drone(MagicMock(side_effect=empty_ship))
+        self.assert_neither_travels_nor_collects(MagicMock(side_effect=empty_ship))
 
     def test_drone_travel_ignores_a_stale_ship_record_after_a_failed_read(self):
-        # The ship moved since the last good read; trusting the old record would skip the trip.
+        # The ship moved since the last good read; trusting the old record (at 5) would collect the drone at 5 there.
         self.client.shipByUserId = {"ShipService": {"GetShipByUserId": {"Ship": {"@StarSystemId": "5"}}}}
-        self.assert_travels_to_the_drone(MagicMock(return_value=False))
+        self.assert_neither_travels_nor_collects(MagicMock(return_value=False))
+
+    def test_drone_travel_does_not_collect_when_the_ship_has_not_arrived(self):
+        self.client.dronesCollected = {}
+        self.client.findMiningDrones = MagicMock(return_value=[{"markerId": "9", "starSystemId": "5"}])
+        self.ship_at("4")
+        self.client.goToStarSystem = MagicMock(return_value="2026-11-21T00:00:00")
+        self.client.waitForArrival = MagicMock(return_value=False)
+        self.client.collectMiningDrone = MagicMock(return_value=True)
+        self.assertEqual(self.client.collectMiningDronesWithTravel(), 0)
+        self.client.goToStarSystem.assert_called_once_with("5")
+        self.client.collectMiningDrone.assert_not_called()
 
     def test_character_designs_use_their_own_version_and_fail_on_an_empty_reply(self):
         self.client.latestVersion = SETTINGS
@@ -361,7 +424,9 @@ class SecondReviewFindingTests(ClientTestCase):
 
     def test_collected_and_empty_user_markers_are_skipped(self):
         self.listed(marker_listing(None, {"@StarSystemMarkerId": "7", "@IsCollected": "true"},
-                                   {"@StarSystemMarkerId": "8", "@IsCollected": "false"}))
+                                   {"@StarSystemMarkerId": "8", "@IsCollected": "false"},
+                                   star=[star_marker("7", "5"), star_marker("8", "5")]))
+        self.ship_at("5")
         self.client.collectMiningDrone = MagicMock(return_value=True)
         self.assertEqual(self.client.collectAvailableMarkers(), 1)
         self.client.collectMiningDrone.assert_called_once_with("8")
@@ -371,8 +436,8 @@ class SecondReviewFindingTests(ClientTestCase):
         markers = [None, {"@StarSystemMarkerId": "1", "@MarkerType": "Mining", "@IsCollected": "true"},
                    {"@StarSystemMarkerId": "2", "@MarkerType": "Mission"},
                    {"@StarSystemMarkerId": "3", "@MarkerType": "Mining", "@StarSystemId": "5"}]
-        self.listed({"GalaxyService": {"ListStarSystemMarkersAndUserMarkers": {
-            "StarSystemMarkers": {"StarSystemMarker": markers}}}})
+        self.listed(marker_listing({"@StarSystemMarkerId": "1"}, {"@StarSystemMarkerId": "2"},
+                                   {"@StarSystemMarkerId": "3"}, star=markers))
         self.assertEqual([(d["markerId"], d["starSystemId"]) for d in self.client.findMiningDrones()], [("3", "5")])
         self.listed(None)
         self.assertEqual(self.client.findMiningDrones(), [])
