@@ -958,6 +958,161 @@ class FaultTests(FakeTestCase):
 
 # --- E: shape contracts (what production reads) -----------------------------------------------------------------
 
+# --- live refusals (opt-in): the exact live bodies, no state change -------------------------------------------------
+# Written out rather than imported from the fake, so a typo in the fake fails here.
+LIVE_DAILY = '<CollectDailyReward errorMessage="You already collected this reward."/>'
+LIVE_STARBUX = '<AddStarbux errorMessage="An error occurred."/>'
+
+
+def live_boost(element):
+    return f'<{element} errorCode="100" errorMessage="Boost amount has to be at least 5 minutes."/>'
+
+
+def refusal_world():
+    """The default world with a research under way (ResearchId 7001) and free starbux left to grant."""
+    world = default_world()
+    world.researches.append(Research("5", state="Researching", id="7001"))
+    world.account.free_starbux_today = 4
+    return world
+
+
+class LiveRefusalOptInTests(FakeTestCase):
+    def use(self, *names, world=None, **options):
+        self.fake = FakePss(world if world is not None else refusal_world(), live_refusals=names, **options)
+        self.s = self.fake.session()
+        self.token = self.account_login()
+
+    def call(self, method, path, **params):
+        params.setdefault("accessToken", self.token)
+        required = ROUTES[(method, path)].required
+        for name, value in (("clientDateTime", NOW), ("checksum", "c")):
+            if name in required:
+                params.setdefault(name, value)
+        return (self.post if method == "POST" else self.get)(path, **params)
+
+    def daily(self, argument="3"):
+        return self.call("POST", "/UserService/CollectDailyReward2", dailyRewardStatus="Box", argument=argument)
+
+    def add_starbux(self, quantity="2"):
+        return self.call("POST", "/UserService/AddStarbux2", quantity=quantity)
+
+    def boost(self, kind, ident):
+        path, key = {"research": ("/ResearchService/SpeedUpResearchUsingBoostGauge", "researchId"),
+                     "room": ("/RoomService/SpeedUpRoomConstructionUsingBoostGauge", "roomId"),
+                     "ship": ("/ShipService/SpeedUpShipConstructionUsingBoostGauge", "shipId")}[kind]
+        return self.call("POST", path, **{key: ident})
+
+    def test_live_refusals_default_to_none_and_reject_unknown_names(self):
+        self.assertEqual(FakePss().live_refusals, frozenset())
+        self.assertEqual(FakePss(live_refusals=["daily_reward"]).live_refusals, frozenset({"daily_reward"}))
+        with self.assertRaises(ValueError):
+            FakePss(live_refusals=("boost",))
+
+    def test_daily_reward_refusal_is_the_exact_live_body_and_changes_nothing(self):
+        self.use("daily_reward")
+        mineral = self.fake.state.resources.mineral
+        reply = self.daily()
+        self.assertEqual((reply.status_code, reply.text), (200, LIVE_DAILY))
+        self.assertEqual((self.fake.state.account.daily_reward_status, self.fake.state.resources.mineral),
+                         ("0", mineral))
+        self.assertEqual(self.fake.violations, [])
+        self.assertFalse(self.fake.ledger[-1].applied)
+        self.assertIsNotNone(self.error_of(self.daily(argument="0")))
+        self.assertEqual(len(self.fake.violations), 1)  # a wrong argument is still a protocol violation
+
+    def test_boost_refusal_is_the_exact_live_body_on_each_endpoint(self):
+        self.use("boost_gauge")
+        ship_id = self.fake.state.ship.ship_id
+        rows = (("research", "7001", "SpeedUpResearchUsingBoostGauge"),
+                ("room", "105", "SpeedUpRoomConstructionUsingBoostGauge"),
+                ("ship", ship_id, "SpeedUpShipConstructionUsingBoostGauge"))
+        for kind, ident, element in rows:
+            with self.subTest(kind=kind):
+                reply = self.boost(kind, ident)
+                self.assertEqual((reply.status_code, reply.text), (200, live_boost(element)))
+        self.assertEqual(self.fake.violations, [])
+        self.assertEqual(self.fake.state.ship.upgrade_design_id, "109")
+        self.assertEqual(self.error_of(self.boost("room", "104")), "Room is not under construction")
+        self.assertEqual(self.fake.violations, [])
+        self.assertIsNotNone(self.error_of(self.boost("room", "999")))
+        self.assertEqual(len(self.fake.violations), 1)  # an unknown id is still a protocol violation
+
+    def test_boost_refusal_is_only_for_an_item_under_way(self):
+        # An item that is not under way keeps its plain rejection on every endpoint, before the live refusal.
+        world = refusal_world()
+        world.researches.append(Research("5", id="7002"))  # Completed
+        world.ship.upgrade_design_id = "0"
+        self.use("boost_gauge", world=world)
+        self.assertEqual(self.error_of(self.boost("research", "7002")), "Research is not in progress")
+        self.assertEqual(self.error_of(self.boost("room", "104")), "Room is not under construction")
+        self.assertEqual(self.error_of(self.boost("ship", self.fake.state.ship.ship_id)), "Ship is not under construction")
+        self.assertEqual(self.fake.violations, [])
+
+    def test_add_starbux_refusal_is_the_exact_live_body_and_grants_nothing(self):
+        self.use("add_starbux")
+        account = self.fake.state.account
+        before = (account.free_starbux_today, account.credits)
+        reply = self.add_starbux()
+        self.assertEqual((reply.status_code, reply.text), (200, LIVE_STARBUX))
+        self.assertEqual((account.free_starbux_today, account.credits), before)
+        self.assertEqual(self.fake.violations, [])
+        self.assertIsNotNone(self.error_of(self.add_starbux(quantity="x")))
+        self.assertNotEqual(self.add_starbux(quantity="x").text, LIVE_STARBUX)  # a bad quantity keeps its rejection
+
+    def login_user(self):
+        login = self.s.post(f"{BASE}/UserService/DeviceLogin17", json={"RefreshToken": self.fake.state.account.refresh_token})
+        return self.parse(login)["UserService"]["UserLogin"]["User"]
+
+    def test_login_reports_boost_amount_only_when_login_boost_amount_is_set(self):
+        self.assertIsNone(FakePss().login_boost_amount)
+        for names in ((), ("daily_reward",), ("boost_gauge",), ("add_starbux",), ("daily_reward", "boost_gauge", "add_starbux")):
+            with self.subTest(names=names, login_boost_amount=None):
+                self.use(*names)
+                self.assertNotIn("@BoostAmount", self.login_user())
+            for amount in ("0", "37"):
+                with self.subTest(names=names, login_boost_amount=amount):
+                    self.use(*names, login_boost_amount=amount)
+                    self.assertEqual(self.login_user()["@BoostAmount"], amount)
+
+    def test_each_opt_in_is_independent(self):
+        self.use("daily_reward")
+        self.assertIsNone(self.error_of(self.add_starbux()))
+        self.assertIsNone(self.error_of(self.boost("research", "7001")))
+        self.use("add_starbux")
+        self.assertIsNone(self.error_of(self.daily()))
+        self.assertIsNone(self.error_of(self.boost("room", "105")))
+        self.use("boost_gauge")
+        self.assertIsNone(self.error_of(self.daily()))
+        self.assertIsNone(self.error_of(self.add_starbux()))
+
+    def test_the_default_fake_answers_exactly_as_before(self):
+        def replies(fake):
+            self.fake, self.s = fake, fake.session()
+            login = self.s.post(f"{BASE}/UserService/DeviceLogin17", json={"RefreshToken": fake.state.account.refresh_token})
+            self.token = token_of(login)
+            texts = [login.text, self.daily().text, self.daily().text, self.add_starbux().text, self.boost("research", "7001").text,
+                     self.boost("room", "105").text, self.boost("ship", fake.state.ship.ship_id).text]
+            return texts, fake.paths()
+
+        default = replies(FakePss(refusal_world()))
+        self.assertEqual(replies(FakePss(refusal_world(), live_refusals=())), default)
+        self.assertEqual(replies(FakePss(refusal_world(), login_boost_amount=None)), default)
+        self.assertNotIn("BoostAmount", default[0][0])
+        # Pinned literally (not only default == default): the replies the fake gave before live refusals existed.
+        user = self.fake.state.account.user_id
+        self.assertEqual(default[0][1:6], [
+            f'<UserService><CollectDailyReward><User Id="{user}" DailyRewardStatus="1"/></CollectDailyReward>'
+            "</UserService>",
+            # The default repeat-collect rejection keeps the fake's own envelope (errorCode="1", no period).
+            '<UserService><CollectDailyReward errorCode="1" errorMessage="You already collected this reward"/>'
+            "</UserService>",
+            f'<UserService><AddStarbux><User Id="{user}" FreeStarbuxReceivedToday="6"/></AddStarbux></UserService>',
+            '<ResearchService><SpeedUpResearchUsingBoostGauge result="Success"/></ResearchService>',
+            '<RoomService><SpeedUpRoomConstructionUsingBoostGauge result="Success"/></RoomService>',
+        ])
+        self.assertTrue(default[0][6].startswith("<ShipService><SpeedUpShipConstructionUsingBoostGauge><Ship "))
+
+
 def walk(node, path: str):
     """Follow "A/B/@C" through a parsed reply; KeyError/TypeError names the first missing step."""
     for step in path.split("/"):
