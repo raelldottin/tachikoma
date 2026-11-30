@@ -111,6 +111,10 @@ LIVE_REFUSALS = frozenset({"daily_reward", "boost_gauge", "add_starbux"})
 DAILY_REWARD_REFUSAL = "You already collected this reward."
 BOOST_AMOUNT_REFUSAL = "Boost amount has to be at least 5 minutes."
 ADD_STARBUX_REFUSAL = "An error occurred."
+# Always on (a game rule, not opt-in): CollectMarker2 for a marker the ship is not at, or while the ship travels. The
+# live text the owner quoted (2026-11-29, pss5); the errorCode "1" envelope is assumed.
+MARKER_LOCATION_REFUSAL = "You must be at this star system to collect your marker."
+SHIP_AT_REST_ARRIVAL = "2000-01-01T00:00:00"  # GetShipByUserId's StarSystemArrivalDate for a ship that never travelled
 
 
 class _Reject(Exception):
@@ -493,8 +497,8 @@ class _StandIn(types.ModuleType):
 # Host clocks (local time minus UTC). The daily workflow runs on ubuntu-latest, whose clock is UTC, so the goldens use
 # HOST_UTC; a developer laptop is usually not UTC. Every server date is UTC, so a correct client decides the same on any
 # host: tests/test_daily_run_offline_e2e.py NonUtcHostTests runs the default world on the two hosts below and pins the
-# decisions that move (defects TZ1, TZ2). A behind-UTC host (US) and an ahead-of-UTC host (Asia) move them in opposite
-# directions, so a local/UTC swap is caught whichever way it errs.
+# decisions that move (defect TZ1; TZ2 is fixed). A behind-UTC host (US) and an ahead-of-UTC host (Asia) move them in
+# opposite directions, so a local/UTC swap is caught whichever way it errs.
 HOST_UTC = datetime.timedelta(0)
 HOST_UTC_MINUS_5 = datetime.timedelta(hours=-5)  # e.g. New York in November (EST)
 HOST_UTC_PLUS_9 = datetime.timedelta(hours=9)  # e.g. Tokyo
@@ -1198,6 +1202,9 @@ class FakePss:
         attrs = {"ShipId": ship.ship_id, "UserId": state.account.user_id, "ShipName": ship.name,
                  "ShipLevel": ship.level, "ShipDesignId": ship.design_id, "StarSystemId": ship.star_system_id,
                  "UpgradeShipDesignId": ship.upgrade_design_id}
+        # After a GoTo: the arrival at StarSystemId (later than now while travelling). At rest: the live placeholder
+        # (tests/fixtures/live_sanitized/rooms/buy_room2.json), an arrival long past.
+        attrs["StarSystemArrivalDate"] = fmt(ship.arrival) if ship.arrival is not None else SHIP_AT_REST_ARRIVAL
         if state.ship_omits_researches:  # opt-in: research unobserved
             return envelope("ShipService", "GetShipByUserId", el("Ship", attrs, rooms))
         return envelope("ShipService", "GetShipByUserId", el("Ship", attrs, rooms, researches))
@@ -1254,8 +1261,10 @@ class FakePss:
     def _h_markers(self, p: dict) -> str:
         # Standard envelope: UserMarkers and StarSystemMarkers sit under the action element, where both
         # collectAvailableMarkers (since the M1 fix in #276) and findMiningDrones read them.
-        star = [el("StarSystemMarker", self._marker_attrs(m)) for m in self.state.markers if not m.user_marker]
-        user = [el("UserMarker", self._marker_attrs(m)) for m in self.state.markers if m.user_marker]
+        # The account's markers (user_marker) are listed twice with one id: as a StarSystemMarker, which places them,
+        # and as a UserMarker that names only that id, so a client that skips the join cannot place one.
+        star = [el("StarSystemMarker", self._marker_attrs(m)) for m in self.state.markers if m.star_listed]
+        user = [el("UserMarker", self._user_marker_attrs(m)) for m in self.state.markers if m.user_marker]
         return envelope("GalaxyService", "ListStarSystemMarkersAndUserMarkers",
                         el("StarSystemMarkers", None, *star), el("UserMarkers", None, *user))
 
@@ -1296,6 +1305,8 @@ class FakePss:
 
     def _h_go_to(self, p: dict) -> str:
         ship = self.state.ship
+        if ship.arrival is not None and ship.arrival > self.now:  # a client must never redirect a ship in mid-flight
+            raise _Reject("GoTo while the ship is travelling", violation=True)
         ship.star_system_id = p.get("starSystemId", "")
         ship.arrival = self.now + datetime.timedelta(seconds=self.state.travel_seconds)
         attrs = {"ShipId": ship.ship_id, "StarSystemId": ship.star_system_id,
@@ -1303,8 +1314,9 @@ class FakePss:
         return envelope("GalaxyService", "GoTo", el("Ship", attrs))
 
     def _h_speed_up(self, p: dict) -> str:
-        self.state.ship.arrival = self.now
-        return envelope("GalaxyService", "SpeedUpTravelling", result="Success")
+        # galaxy-marker-location-and-travel-safety: it may be a paid (starbux) rush, so production never sends it. A
+        # violation, so assert_protocol_clean catches a call from any world; the ship keeps travelling.
+        raise _Reject("SpeedUpTravelling may be a paid (starbux) rush: never sent", violation=True)
 
     # --- crew ---------------------------------------------------------------------------------------------------
 
@@ -1532,8 +1544,13 @@ class FakePss:
             marker = self.state.marker(p.get("starSystemMarkerId", ""))
         except KeyError:
             raise _Reject(f"Marker {p.get('starSystemMarkerId')!r} not found", violation=True) from None
+        if not marker.user_marker:  # production only collects the account's own (UserMarker) markers, wherever they are
+            raise _Reject(f"Marker {marker.id!r} is not the account's", violation=True)
         if marker.collected:
             raise _Reject("Marker already collected")
+        ship = self.state.ship
+        if marker.star_system_id != ship.star_system_id or (ship.arrival is not None and ship.arrival > self.now):
+            raise _Reject(MARKER_LOCATION_REFUSAL)  # elsewhere, or still travelling there
         marker.collected = True
         self._grant(marker.reward)
         return envelope("GalaxyService", "CollectMarker", el("StarSystemMarker", self._marker_attrs(marker)))
@@ -1605,6 +1622,10 @@ class FakePss:
                 "MarkerType": marker.marker_type, "IsCollected": "true" if marker.collected else "false",
                 "RewardString": marker.reward, "MissionDesignId": marker.mission_design_id,
                 "MissionEventId": marker.mission_event_id, "IsRepeatable": "false"}
+
+    @staticmethod
+    def _user_marker_attrs(marker) -> dict:
+        return {"StarSystemMarkerId": marker.id, "IsCollected": "true" if marker.collected else "false"}
 
     @staticmethod
     def _room_attrs(room) -> dict:

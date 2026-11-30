@@ -193,8 +193,12 @@
       "name": "collectAvailableMarkers",
       "pillar": "B",
       "kind": "mutating",
-      "evidence": "untested",
-      "tests": []
+      "evidence": "mocked-test",
+      "tests": [
+        "tests/test_mining_drones.py",
+        "tests/test_fleet_v1_actions.py",
+        "tests/test_daily_run_offline_e2e.py"
+      ]
     },
     {
       "name": "listTasksOfAUser",
@@ -739,7 +743,8 @@
       "kind": "read-only",
       "evidence": "mocked-test",
       "tests": [
-        "tests/test_mining_drones.py"
+        "tests/test_mining_drones.py",
+        "tests/test_fleet_v1_actions.py"
       ]
     },
     {
@@ -775,7 +780,9 @@
       "kind": "mutating",
       "evidence": "mocked-test",
       "tests": [
-        "tests/test_mining_drones.py"
+        "tests/test_mining_drones.py",
+        "tests/test_fleet_v1_actions.py",
+        "tests/test_daily_run_offline_e2e.py"
       ]
     },
     {

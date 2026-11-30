@@ -96,7 +96,16 @@ After `upgradeRooms`, the daily run spends the boost gauge on at most one item t
 
 ### Expected refusals
 
-Three known server refusals are logged at INFO, not ERROR, each with one line showing the login values `@DailyRewardStatus`, `@FreeStarbuxReceivedToday` and `@BoostAmount` (values only): `CollectDailyReward2` "You already collected this reward." (counted as collected), the boost errorCode 100 refusal above, and `AddStarbux2` "An error occurred." (no re-login, and no more free-starbux grabs that run). The boost refusal needs errorCode 100 as well as its endpoint and exact text; the other two are matched by endpoint and exact text, with any errorCode or none. Every other errorMessage is still logged at ERROR. A daily-reward reply whose text merely contains "You already collected this reward" still counts as collected; any other daily-reward error fails the run instead of being logged as collected.
+Four known server refusals are logged at INFO, not ERROR, each with one line showing the login values `@DailyRewardStatus`, `@FreeStarbuxReceivedToday` and `@BoostAmount` (values only): `CollectDailyReward2` "You already collected this reward." (counted as collected), the boost errorCode 100 refusal above, `AddStarbux2` "An error occurred." (no re-login, and no more free-starbux grabs that run), and `CollectMarker2` "You must be at this star system to collect your marker." (see below). The boost refusal needs errorCode 100 as well as its endpoint and exact text; the other three are matched by endpoint and exact text, with any errorCode or none. Every other errorMessage is still logged at ERROR. A daily-reward reply whose text merely contains "You already collected this reward" still counts as collected; any other daily-reward error fails the run instead of being logged as collected.
+
+### Galaxy markers and mining drones
+
+- `collectAvailableMarkers` collects only the account's markers that are at the ship's current star system. A marker is the account's when it is an uncollected `UserMarker`; it is joined to its `StarSystemMarker` by `@StarSystemMarkerId`, which says where it is. The ship's star system comes from a fresh `GetShipByUserId`.
+- Nothing is collected while the ship is travelling (its `@StarSystemArrivalDate` is in the future), when the ship's location cannot be read, or for a marker whose star system is missing or unclear. No live marker listing has been captured yet, so the marker's location is read defensively.
+- Skipped markers produce one INFO summary line, not an error per marker. The bot does not travel to markers yet.
+- `collectMiningDronesWithTravel` handles only the account's own mining drones: a `Mining` marker that is not in the account's `UserMarker` list is never travelled to or collected. It travels with `GoTo` and waits for the arrival for up to 300 s, checking every 15 s. The server's arrival date is compared in UTC, so the wait is the same on any host.
+- `SpeedUpTravelling` is never called, because it may be a paid (starbux) rush.
+- When the ship has not reached a drone in time, or a fresh `GetShipByUserId` does not show it at the drone's star system (and not travelling), that drone is not collected and drone travel stops for the run. A ship that is already travelling when the step starts, or whose location cannot be read, makes no drone trip or collection that run.
 
 ### Progression dry run
 

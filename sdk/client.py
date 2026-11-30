@@ -161,11 +161,12 @@ def _has_error_message(node) -> bool:
 
 # Known live refusals the daily run meets as ordinary outcomes (owner, 2026-11-29, pss5). Each is matched on the exact
 # endpoint path and the exact errorMessage text, never on a substring; the boost rule also needs errorCode "100" (the
-# owner quoted that code), while the other two accept any errorCode or none (ANY_CODE: only their text was quoted).
+# owner quoted that code), while the other three accept any errorCode or none (ANY_CODE: only their text was quoted).
 # Every other errorMessage reply is still an error.
 DAILY_REWARD_ALREADY_COLLECTED = "daily_reward_already_collected"
 BOOST_AMOUNT_TOO_LOW = "boost_amount_too_low"
 FREE_STARBUX_REFUSED = "free_starbux_refused"
+MARKER_NOT_AT_STAR_SYSTEM = "marker_not_at_star_system"
 ANY_CODE = object()  # an ExpectedRefusal.error_code that matches any @errorCode, or none
 
 
@@ -184,6 +185,10 @@ EXPECTED_REFUSALS = (
                                                      "/ShipService/SpeedUpShipConstructionUsingBoostGauge"}),
                     "100", "Boost amount has to be at least 5 minutes."),
     ExpectedRefusal(FREE_STARBUX_REFUSED, frozenset({"/UserService/AddStarbux2"}), ANY_CODE, "An error occurred."),
+    # CollectMarker2 for a marker in another star system (or while the ship travels): both senders, collectMiningDrone
+    # and collectMarker2, post to this one path.
+    ExpectedRefusal(MARKER_NOT_AT_STAR_SYSTEM, frozenset({"/GalaxyService/CollectMarker2"}), ANY_CODE,
+                    "You must be at this star system to collect your marker."),
 )
 # The login values logged with an expected refusal (values only: never a token, an id, a name or an email).
 LOGIN_VALUES_AT_REFUSAL = ("@DailyRewardStatus", "@FreeStarbuxReceivedToday", "@BoostAmount")
@@ -284,6 +289,86 @@ def _game_id(value) -> str | None:
 def _marker_collected(marker: dict) -> bool:
     """Whether a star system or user marker's ``@IsCollected`` flag says it was already collected."""
     return str(marker.get("@IsCollected", "false")).lower() == "true"
+
+
+def _utc_datetime(text) -> datetime.datetime | None:
+    """A server date as an aware UTC datetime, or None when it is not an ISO date string.
+
+    A naive date is read as UTC (every server date is UTC); an aware one is converted to UTC.
+    """
+    if not isinstance(text, str):
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
+def _marker_system(star_marker) -> str | None:
+    """The star system a StarSystemMarker is at, as a request id, or None when that is not known for sure.
+
+    No live ListStarSystemMarkersAndUserMarkers reply has been captured (galaxy-live-capture must confirm the attribute
+    names), so the location is read defensively. ``@StarSystemId`` (the fake's attribute) wins when every readable
+    ``@FromStarSystemId``/``@NextStarSystemId`` hop agrees with it; without it, both hops must be present and equal (the
+    game client's PSSystemMarker model, and a ship at rest, carry From == Next). A hop that disagrees means the marker
+    is moving: None. An absent or "0" attribute (``@StarSystemId`` or a hop) is ignored; one that is present but
+    unreadable (empty, negative, text) makes the location unknown: None, whatever the others say.
+    ``@DestinationStarSystemId`` names where a moving marker is going, not where it is: never used.
+    """
+    if not isinstance(star_marker, dict):
+        return None
+    here = None
+    hops = []
+    for key in ("@StarSystemId", "@FromStarSystemId", "@NextStarSystemId"):
+        if key not in star_marker or star_marker[key] == "0":
+            continue
+        system = _game_id(star_marker[key])
+        if system is None:
+            return None
+        if key == "@StarSystemId":
+            here = system
+        else:
+            hops.append(system)
+    if here is not None:
+        return here if all(hop == here for hop in hops) else None
+    if len(hops) == 2 and hops[0] == hops[1]:
+        return hops[0]
+    return None
+
+
+def _ship_position(ship, now: datetime.datetime) -> tuple[str | None, bool]:
+    """Where a GetShipByUserId ``Ship`` record is: ``(star system, travelling)``.
+
+    ``(None, True)``: travelling (``@StarSystemArrivalDate`` is later than ``now``, an aware UTC datetime).
+    ``(id, False)``: at that star system (no arrival date, or one at or before ``now``; a ship at rest carries an old
+    placeholder such as 2000-01-01). ``(None, False)``: unknown (no record, no positive ``@StarSystemId``, or an arrival
+    date that cannot be read).
+    """
+    if not isinstance(ship, dict):
+        return None, False
+    arrival_text = ship.get("@StarSystemArrivalDate")
+    if arrival_text:
+        arrival = _utc_datetime(arrival_text)
+        if arrival is None:
+            return None, False
+        if arrival > now:
+            return None, True
+    return _game_id(ship.get("@StarSystemId")), False
+
+
+def _owned_marker_ids(galaxy) -> list[str]:
+    """The ``@StarSystemMarkerId`` of every uncollected UserMarker (the account's own markers), in listing order."""
+    return [marker["@StarSystemMarkerId"] for marker in _extract_collection(galaxy, "UserMarker")
+            if not _marker_collected(marker) and marker.get("@StarSystemMarkerId")]
+
+
+def _star_markers_by_id(galaxy) -> dict[str, dict]:
+    """Every StarSystemMarker by its exact ``@StarSystemMarkerId`` string (the id is sent back exactly as listed)."""
+    return {marker["@StarSystemMarkerId"]: marker for marker in _extract_collection(galaxy, "StarSystemMarker")
+            if marker.get("@StarSystemMarkerId")}
 
 
 DEFAULT_TIMEOUT = 5  # seconds
@@ -846,6 +931,19 @@ class Client(object):
             return True
         return False
 
+    def _readShipPosition(self) -> tuple[str | None, bool]:
+        """A fresh GetShipByUserId read as ``_ship_position``: ``(star system, travelling)``.
+
+        ``(None, False)`` when the read fails or raises: only a successful read is trusted (it guarantees a ship
+        record), because a failed one would leave an earlier, possibly stale, record behind.
+        """
+        try:
+            if self.getShipByUserId():
+                return _ship_position(self._shipRecord(), datetime.datetime.now(datetime.timezone.utc))
+        except Exception as e:
+            logging.debug(f"getShipByUserId failed: {redact_secrets(str(e))}")
+        return None, False
+
     def listAchievementsOfAUser(self):
         url = f"https://api.pixelstarships.com/AchievementService/ListAchievementsOfAUser?accessToken={self.accessToken}&clientDateTime={DotNet.validDateTime():%Y-%m-%dT%H:%M:%S}"
         r = self.request(url, "GET")
@@ -883,7 +981,14 @@ class Client(object):
         return galaxy if isinstance(galaxy, dict) else None
 
     def collectAvailableMarkers(self) -> int:
-        """List star system markers and collect all those owned by this user.
+        """Collect the account's markers that are at the ship's current star system. It never travels.
+
+        A marker is the account's when it is an uncollected UserMarker; its StarSystemMarker (joined by
+        ``@StarSystemMarkerId``) says where it is and whether it was collected. Only markers whose star system
+        (``_marker_system``) equals the ship's ``@StarSystemId`` (from a fresh GetShipByUserId) are collected: the
+        server refuses the rest ("You must be at this star system to collect your marker."). Nothing is collected
+        while the ship is travelling, when its location cannot be read, or for a marker whose location is unknown.
+        The skipped markers are logged in one INFO line.
 
         Returns the count of markers collected (0 when there was nothing to collect), or False when the
         markers could not be listed, so a caller can tell a failed read from an empty one.
@@ -900,14 +1005,24 @@ class Client(object):
         if galaxy is None:
             return False
 
-        collected = 0
         char_name = self.info.get("@Name", "") if isinstance(self.info, dict) else ""
-        # UserMarker entries are the markers the user can collect; a collected one cannot be collected again.
-        for marker in _extract_collection(galaxy, "UserMarker"):
-            if _marker_collected(marker):
-                continue
-            marker_id = marker.get("@StarSystemMarkerId")
-            if not marker_id:
+        # UserMarker entries are the account's markers; a collected one (on either list) cannot be collected again.
+        star_markers = _star_markers_by_id(galaxy)
+        candidates = [(marker_id, _marker_system(star_markers.get(marker_id)))
+                      for marker_id in _owned_marker_ids(galaxy)
+                      if not _marker_collected(star_markers.get(marker_id) or {})]
+        if not candidates:
+            return 0
+
+        here, travelling = self._readShipPosition()
+        if here is None:
+            reason = "the ship is travelling" if travelling else "the ship's star system could not be read"
+            logging.info(f"[{char_name}] Skipped {len(candidates)} galaxy marker(s): {reason}")
+            return 0
+
+        collected = 0
+        for marker_id, star_system in candidates:
+            if star_system != here:
                 continue
             try:
                 if self.collectMiningDrone(marker_id):
@@ -917,6 +1032,11 @@ class Client(object):
                 logging.debug(f"collectMiningDrone({marker_id}) failed: {redact_secrets(str(e))}")
         if collected:
             logging.info(f"[{char_name}] Collected {collected} galaxy marker(s)")
+        elsewhere = sum(1 for _, star_system in candidates if star_system is not None and star_system != here)
+        unknown = sum(1 for _, star_system in candidates if star_system is None)
+        if elsewhere or unknown:
+            logging.info(f"[{char_name}] Skipped {elsewhere + unknown} galaxy marker(s) not at the ship's star system "
+                         f"{here}: {elsewhere} at another star system, {unknown} with no known star system")
         return collected
 
     def listTasksOfAUser(self):
@@ -2718,10 +2838,12 @@ class Client(object):
         return True
 
     def findMiningDrones(self) -> list:
-        """Find all mining drone markers on the star map.
+        """Find the account's mining drones on the star map.
 
-        Calls ListStarSystemMarkersAndUserMarkers and filters for markers with
-        MarkerType="Mining" and IsCollected="false".
+        Calls ListStarSystemMarkersAndUserMarkers and keeps the StarSystemMarkers with
+        MarkerType="Mining" and IsCollected="false" whose id is also an uncollected UserMarker (a drone this
+        account deployed) and whose star system is known (``_marker_system``). Other accounts' drones and drones
+        with no known star system are counted in one INFO line, never travelled to.
 
         Returns:
             A list of dicts, each with keys: markerId, starSystemId,
@@ -2744,13 +2866,22 @@ class Client(object):
         if galaxy is None:
             return []
 
+        owned = set(_owned_marker_ids(galaxy))
         drones = []
+        not_owned = unplaced = 0
         for m in _extract_collection(galaxy, "StarSystemMarker"):
             if m.get("@MarkerType") != "Mining" or _marker_collected(m):
                 continue
+            if m.get("@StarSystemMarkerId") not in owned:
+                not_owned += 1
+                continue
+            star_system = _marker_system(m)
+            if star_system is None:
+                unplaced += 1
+                continue
             drone = {
                 "markerId": m.get("@StarSystemMarkerId", ""),
-                "starSystemId": m.get("@StarSystemId", ""),
+                "starSystemId": star_system,
                 "missionDesignId": m.get("@MissionDesignId", "0"),
                 "missionEventId": m.get("@MissionEventId", "0"),
                 "rewardString": m.get("@RewardString", ""),
@@ -2758,6 +2889,10 @@ class Client(object):
             }
             drones.append(drone)
 
+        if not_owned or unplaced:
+            char_name = self.info.get("@Name", "") if isinstance(self.info, dict) else ""
+            logging.info(f"[{char_name}] Ignored {not_owned + unplaced} mining marker(s): "
+                         f"{not_owned} not deployed by this account, {unplaced} with no known star system")
         return drones
 
     def goToStarSystem(self, star_system_id: str) -> str | None:
@@ -2825,7 +2960,8 @@ class Client(object):
         """Speed up ship travel, eliminating remaining travel time.
 
         Sends a SpeedUpTravelling request that instantly completes the
-        current journey.
+        current journey. Not called by the daily run until galaxy-live-capture shows it is free: the game client has
+        separate paid and free travel-rush buttons, so this may be a starbux rush.
 
         Returns:
             True if the server responded with Success, False otherwise.
@@ -2874,39 +3010,34 @@ class Client(object):
     def waitForArrival(
         self, arrival_date: str, max_wait: int = 300, poll_interval: int = 15
     ) -> bool:
-        """Wait for the ship to arrive at its destination.
+        """Wait for the ship to arrive at its destination. It only waits: it never speeds the trip up.
 
-        If the remaining travel time is less than max_wait seconds, polls the
-        server with UpdateMarkerMovement until the ship arrives. If the remaining
-        travel time is less than 5 minutes (300s), automatically calls
-        speedUpTravelling to eliminate it.
+        Sleeps ``poll_interval`` seconds at a time, for at most ``max_wait`` seconds, until the arrival time has
+        passed. The arrival is the server's UTC ``StarSystemArrivalDate`` (a naive date is read as UTC) and is
+        compared with the current UTC time, so the result does not depend on the host's time zone (defect TZ2).
+        SpeedUpTravelling is never called: it may be a paid (starbux) rush.
 
         Args:
             arrival_date: ISO-format timestamp from GoTo response
                 (StarSystemArrivalDate).
             max_wait: Maximum seconds to wait before giving up (default 300).
-            poll_interval: Seconds between UpdateMarkerMovement polls
-                (default 15).
+            poll_interval: Seconds between checks (default 15).
 
         Returns:
-            True if the ship has arrived (or travel was sped up), False on
-            timeout or error.
+            True if the ship has arrived, False on timeout or an unreadable arrival date.
         """
         if not arrival_date:
             return False
 
-        # Parse arrival time
-        try:
-            # Handle the PSS date format: YYYY-MM-DDTHH:MM:SS
-            arrival_dt = datetime.datetime.fromisoformat(arrival_date)
-        except (ValueError, TypeError):
+        arrival_dt = _utc_datetime(arrival_date)
+        if arrival_dt is None:
             logging.error(
                 f"[{self.info.get('@Name', '')}] "
                 f"waitForArrival: cannot parse arrival_date='{arrival_date}'"
             )
             return False
 
-        now = datetime.datetime.now()
+        now = datetime.datetime.now(datetime.timezone.utc)
         remaining = (arrival_dt - now).total_seconds()
 
         if remaining <= 0:
@@ -2915,16 +3046,6 @@ class Client(object):
                 f"Ship already arrived (arrival {arrival_date})"
             )
             return True
-
-        # If travel time < 5 minutes, use SpeedUpTravelling to eliminate it
-        if remaining < 300:
-            logging.info(
-                f"[{self.info.get('@Name', '')}] "
-                f"Travel time {int(remaining)}s < 5min — calling SpeedUpTravelling"
-            )
-            if self.speedUpTravelling():
-                return True
-            # If SpeedUp fails (e.g. not enough starbux), fall through to polling
 
         # Wait for arrival by polling
         logging.info(
@@ -2938,23 +3059,12 @@ class Client(object):
             time.sleep(sleep_time)
             waited += sleep_time
 
-            now = datetime.datetime.now()
+            now = datetime.datetime.now(datetime.timezone.utc)
             if now >= arrival_dt:
                 logging.info(
                     f"[{self.info.get('@Name', '')}] Ship arrived at {arrival_date}"
                 )
                 return True
-
-            # Optionally poll the server to confirm
-            remaining = (arrival_dt - now).total_seconds()
-            # If travel time dropped below 5 minutes while waiting, speed up
-            if remaining < 300 and remaining > 0:
-                logging.info(
-                    f"[{self.info.get('@Name', '')}] "
-                    f"Remaining {int(remaining)}s < 5min — calling SpeedUpTravelling"
-                )
-                if self.speedUpTravelling():
-                    return True
 
         logging.warning(
             f"[{self.info.get('@Name', '')}] "
@@ -2963,16 +3073,20 @@ class Client(object):
         return False
 
     def collectMiningDronesWithTravel(self) -> int:
-        """Find all mining drones, travel to them, and collect them.
+        """Find the account's mining drones, travel to them, and collect them.
 
         The full flow is:
-        1. Find all uncollected mining drone markers.
-        2. For each drone at a star system different from the ship's current
+        1. Find the account's uncollected mining drones (findMiningDrones).
+        2. Read the ship. If it is travelling, or its location cannot be read (it may be travelling), stop: no GoTo
+           in mid-flight and no collect the server would refuse.
+        3. For each drone at a star system different from the ship's current
            position:
            a. Call GoTo to travel there.
-           b. If travel time < 5 minutes, call SpeedUpTravelling to eliminate it.
-           c. Wait for arrival.
-        3. Call CollectMarker2 to collect the mining drone.
+           b. Wait for arrival (waitForArrival: UTC, up to 300 s; never SpeedUpTravelling).
+           c. If the ship has not arrived, or a fresh GetShipByUserId does not show it at the drone's star system
+              (not travelling), do not collect, and stop drone travel for this run (another GoTo would redirect the
+              ship in mid-flight).
+        4. Call CollectMarker2 to collect the mining drone.
 
         Skips drones that are already collected (tracks via dronesCollected).
 
@@ -2993,15 +3107,13 @@ class Client(object):
             f"[{char_name}] Found {len(drones)} uncollected mining drone(s)"
         )
 
-        # Get current star system from ship data
-        current_star_system = ""
-        try:
-            # Only a successful read is trusted (it guarantees a ship record): a failed one would leave an
-            # earlier, possibly stale, record behind.
-            if self.getShipByUserId():
-                current_star_system = (self._shipRecord() or {}).get("@StarSystemId", "")
-        except Exception:
-            pass
+        current_star_system, travelling = self._readShipPosition()
+        if travelling:
+            logging.info(f"[{char_name}] Ship is travelling; no drone travel or collection this run")
+            return 0
+        if current_star_system is None:  # it may be in flight: a GoTo would redirect it
+            logging.info(f"[{char_name}] Ship's star system could not be read; no drone travel or collection this run")
+            return 0
 
         collected = 0
         for drone in drones:
@@ -3018,7 +3130,7 @@ class Client(object):
             )
 
             # Travel if needed
-            if target_ss and target_ss != current_star_system:
+            if target_ss != current_star_system:
                 arrival = self.goToStarSystem(target_ss)
                 if not arrival:
                     logging.warning(
@@ -3027,11 +3139,21 @@ class Client(object):
                     continue
 
                 if not self.waitForArrival(arrival):
-                    logging.warning(
-                        f"[{char_name}] Wait for arrival failed for drone {marker_id}, "
-                        f"attempting collection anyway"
+                    # Still in transit: a collect would be refused and another GoTo would redirect the ship.
+                    logging.info(
+                        f"[{char_name}] Ship has not arrived at StarSystem {target_ss} for drone {marker_id}; "
+                        "not collecting, and no more drone travel this run"
                     )
+                    break
 
+                # The clock says arrived; only the ship record proves it (at the drone's system, not travelling).
+                arrived_at, _ = self._readShipPosition()
+                if arrived_at != target_ss:
+                    logging.info(
+                        f"[{char_name}] Ship is not confirmed at StarSystem {target_ss} for drone {marker_id}; "
+                        "not collecting, and no more drone travel this run"
+                    )
+                    break
                 current_star_system = target_ss
 
             # Collect the drone
