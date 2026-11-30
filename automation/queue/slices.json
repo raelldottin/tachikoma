@@ -3115,7 +3115,7 @@
     {
       "slice_id": "galaxy-marker-location-and-travel-safety",
       "title": "Collect only the account's markers and drones at the ship's star system, fix the arrival-time timezone bug, and stop the unverified travel speed-up",
-      "status": "queued",
+      "status": "done",
       "priority": 517,
       "domain": "safety",
       "allowed_paths": [
