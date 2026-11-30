@@ -3199,6 +3199,148 @@
       ],
       "max_files_changed": 10,
       "notes": "Owner, 2026-11-29: implement star system travel so markers the ship is not at can be collected. This slice explicitly changes gameplay strategy. Work: (1) a pure planner sdk/galaxy_travel.py (no I/O, injected clock): from the ship's system, the uncollected markers and their systems, and the StarSystemLink design graph (FromStarSystemId, ToStarSystemId, IsTwoWay, TravelTime), choose at most one destination per run, or none. Skip a marker whose ExpiryDate falls before the estimated arrival, and account for markers that move (MovementType OneWay/TwoWay/Wander) by requiring the marker's system on arrival to still be its system, using captured fields only. Never plan SpeedUpTravelling unless galaxy-live-capture recorded its cost as 0. (2) The client executes the plan with the existing GoTo (verified checksum), waits for arrival in UTC, then collects. Any failure leaves later daily steps running. (3) The fake server models link travel times, transit and arrival. (4) docs/specs/SPEC-15-galaxy-markers.md records the rules and the captured facts. TDD with seeded property checks for the planner; offline e2e showing one trip and one collect. Depends on galaxy-live-capture so it runs only on captured field names. Prohibitions: no starbux, no ...UsingCredits endpoint, no rush, no live calls or real credentials (all network mocked), no fleet planner or simulator change."
+    },
+    {
+      "slice_id": "pattern-daily-run-step-table",
+      "title": "Run the legacy daily steps from one table of steps with one runner",
+      "status": "queued",
+      "priority": 527,
+      "domain": "safety",
+      "allowed_paths": [
+        "run.py",
+        "sdk/daily_steps.py",
+        "tests/test_daily_steps.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/test_runtime_guards.py",
+        "tests/test_battle_loop.py",
+        "README.template",
+        "README.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "research-lab-first-room-upgrade"
+      ],
+      "max_files_changed": 8,
+      "notes": "run.py repeats the same try / res is False / except / logging.error / runtime_failed = True block 21 times around the legacy daily client calls (the section after login, from the battle loop to the end of the daily steps). Replace it with a table of steps in a new pure module sdk/daily_steps.py: each step has a name, the client call, whether a False result or an exception fails the run, whether its failure is logged at ERROR or DEBUG (the heartbeat is DEBUG and never fatal), and whether it is skipped; one runner executes the table in order and returns whether the run failed. Step order becomes data: a test asserts the table equals the order test_every_daily_step_runs_in_run_py_order pins. Every existing log message, exit code and request stays identical. New daily steps then become one table row. Design-pattern series (owner request 2026-11-29; audit of origin/main): one pattern per slice, behaviour-preserving unless stated. Rewrite the area behind tests that pin today's request sequence (the method #322 used): every recorded request golden in tests/test_daily_run_offline_e2e.py stays identical, and every log line a test pins stays identical. TDD; regression test for any defect found on the way. Prohibitions: no gameplay strategy change, no starbux, no ...UsingCredits endpoint, no live calls or real credentials (all network mocked), no planner, policy, catalog or simulator change. If an existing test outside allowed_paths must change, stop and report it."
+    },
+    {
+      "slice_id": "pattern-reply-classification-table",
+      "title": "Classify every error reply from one table instead of substring checks",
+      "status": "queued",
+      "priority": 528,
+      "domain": "safety",
+      "allowed_paths": [
+        "sdk/client.py",
+        "sdk/replies.py",
+        "tests/test_replies.py",
+        "tests/test_runtime_guards.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/test_boost.py",
+        "tests/test_mining_drones.py",
+        "tests/fakes/pss_server.py"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "pattern-daily-run-step-table"
+      ],
+      "max_files_changed": 8,
+      "notes": "#326 and #331 added an exact-match ExpectedRefusal table (sdk/client.py EXPECTED_REFUSALS, expected_refusal) for five refusals, but Client.request still special-cases 'storage is full' (case-insensitive substring, WARNING) and 'Please upgrade your lab room.' (silent) inline, and sdk/client.py has 33 further 'in r.text' checks in callers. Move the table and its matcher to a new pure module sdk/replies.py: each rule maps endpoint path, reply element, exact text (or an explicitly named substring rule where today's behaviour is a substring match) and optional errorCode to an outcome: log level, and whether the caller stops the step, the run, or nothing. request() and the callers consult the table; no caller does its own substring match on reply text for classification. Each rule gets a one-row test, plus a test that a near-miss text falls through to ERROR. Behaviour is unchanged: where a caller matches a substring today, keep it as a named substring rule and record it in the PR body as a candidate for exact matching later. Design-pattern series (owner request 2026-11-29; audit of origin/main): one pattern per slice, behaviour-preserving unless stated. Rewrite the area behind tests that pin today's request sequence (the method #322 used): every recorded request golden in tests/test_daily_run_offline_e2e.py stays identical, and every log line a test pins stays identical. TDD; regression test for any defect found on the way. Prohibitions: no gameplay strategy change, no starbux, no ...UsingCredits endpoint, no live calls or real credentials (all network mocked), no planner, policy, catalog or simulator change. If an existing test outside allowed_paths must change, stop and report it."
+    },
+    {
+      "slice_id": "pattern-injectable-clock",
+      "title": "Pass one UTC clock into the client instead of reading the system clock directly",
+      "status": "queued",
+      "priority": 529,
+      "domain": "safety",
+      "allowed_paths": [
+        "sdk/clock.py",
+        "sdk/client.py",
+        "tests/test_clock.py",
+        "tests/test_runtime_guards.py",
+        "tests/test_mining_drones.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/fakes/pss_server.py"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "pattern-reply-classification-table"
+      ],
+      "max_files_changed": 7,
+      "notes": "sdk/client.py reads the system clock directly 16 times (datetime.now, datetime.utcnow, time.time). The timezone defect TZ2 (fixed in #331) came from exactly this. Add a small Clock protocol in a new sdk/clock.py with now_utc() (timezone-aware) and monotonic(), a SystemClock default, and a FakeClock for tests; Client takes an optional clock (default SystemClock) and every time read in sdk/client.py goes through it. clientDateTime and checksum timestamps keep their exact current format. Tests run the affected time rules (arrival wait, free-starbux 180 s spacing, training time gates) under a FakeClock and under at least two OS time zones, and a test fails if sdk/client.py gains a direct datetime.now/utcnow/time.time call. run.py and sdk/ outside client.py are out of scope. Design-pattern series (owner request 2026-11-29; audit of origin/main): one pattern per slice, behaviour-preserving unless stated. Rewrite the area behind tests that pin today's request sequence (the method #322 used): every recorded request golden in tests/test_daily_run_offline_e2e.py stays identical, and every log line a test pins stays identical. TDD; regression test for any defect found on the way. Prohibitions: no gameplay strategy change, no starbux, no ...UsingCredits endpoint, no live calls or real credentials (all network mocked), no planner, policy, catalog or simulator change. If an existing test outside allowed_paths must change, stop and report it."
+    },
+    {
+      "slice_id": "pattern-run-context",
+      "title": "Hold run-long stop flags in one explicit run context and read login values from a frozen snapshot",
+      "status": "queued",
+      "priority": 530,
+      "domain": "safety",
+      "allowed_paths": [
+        "sdk/run_context.py",
+        "sdk/client.py",
+        "tests/test_run_context.py",
+        "tests/test_runtime_guards.py",
+        "tests/test_boost.py",
+        "tests/test_mining_drones.py",
+        "tests/test_daily_run_offline_e2e.py"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "pattern-injectable-clock"
+      ],
+      "max_files_changed": 7,
+      "notes": "Run-long flags live as ad hoc attributes on Client (the boost errorCode-100 stop and the free-starbux stop from #326, the drone-travel stop from #331, the lab-upgrade-required flag from research-lab-first-room-upgrade), and sdk/client.py reads login data from the mutable self.info dict 127 times; info is never refreshed after login. Add a new sdk/run_context.py with a frozen LoginSnapshot (the login values the daily run uses, parsed once) and a RunContext holding the stop flags with explicit set/check methods and a reset per run. Move every run-long flag into RunContext. Route reads of the login values the flags and refusal logs use through LoginSnapshot; other self.info reads may stay, listed in the PR body as follow-ups. A test proves the flags survive a mid-run re-login (as #326's tests require) and reset between runs. Design-pattern series (owner request 2026-11-29; audit of origin/main): one pattern per slice, behaviour-preserving unless stated. Rewrite the area behind tests that pin today's request sequence (the method #322 used): every recorded request golden in tests/test_daily_run_offline_e2e.py stays identical, and every log line a test pins stays identical. TDD; regression test for any defect found on the way. Prohibitions: no gameplay strategy change, no starbux, no ...UsingCredits endpoint, no live calls or real credentials (all network mocked), no planner, policy, catalog or simulator change. If an existing test outside allowed_paths must change, stop and report it."
+    },
+    {
+      "slice_id": "pattern-client-rooms-module",
+      "title": "Move room upgrades out of the client into a pure planner and a thin executor (first client split)",
+      "status": "queued",
+      "priority": 531,
+      "domain": "safety",
+      "allowed_paths": [
+        "sdk/rooms.py",
+        "sdk/client.py",
+        "tests/test_rooms.py",
+        "tests/test_runtime_guards.py",
+        "tests/test_daily_run_offline_e2e.py",
+        "tests/test_construction_slots.py",
+        "docs/baseline/progression-policy.md"
+      ],
+      "required_validations": [
+        "make syntax-check",
+        "make test",
+        "make test-security",
+        "make lint",
+        "git diff --check"
+      ],
+      "depends_on": [
+        "pattern-run-context"
+      ],
+      "max_files_changed": 7,
+      "notes": "sdk/client.py is 3911 lines with 134 methods across login, research, rooms, galaxy, training, market and battle. Split it one area per slice, behind the existing Client so run.py does not change, pulling each area's decisions into a pure planner as already done for training (sdk/training), construction (sdk/construction.py) and boost (sdk/boost.py). This first slice takes room upgrades: upgradeRooms and its lab-first ordering (from research-lab-first-room-upgrade) become a pure sdk/rooms.py planner (input: ship rooms, room designs, resources, the lab flag, the construction slots; output: the ordered upgrade requests and the stop rules) plus a thin loop in Client that sends them, collects between starts and stops on ROOM_UPGRADE_BLOCKERS as today. Rewrite, not refactor, behind request-pinning tests. Later areas (markers and drones, free starbux, research) get their own slices after this one shows the pattern. Design-pattern series (owner request 2026-11-29; audit of origin/main): one pattern per slice, behaviour-preserving unless stated. Rewrite the area behind tests that pin today's request sequence (the method #322 used): every recorded request golden in tests/test_daily_run_offline_e2e.py stays identical, and every log line a test pins stays identical. TDD; regression test for any defect found on the way. Prohibitions: no gameplay strategy change, no starbux, no ...UsingCredits endpoint, no live calls or real credentials (all network mocked), no planner, policy, catalog or simulator change. If an existing test outside allowed_paths must change, stop and report it."
     }
   ]
 }
