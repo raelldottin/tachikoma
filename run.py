@@ -8,6 +8,7 @@ from email.message import EmailMessage
 import argparse
 import logging
 import io
+import time
 from pathlib import Path
 from sdk.client import Client, _extract_collection
 from sdk.device import Device
@@ -1660,6 +1661,59 @@ def positive_int(text):
     return value
 
 
+MAX_BATTLE_LOOPS = 100
+MAX_BATTLE_INTERVAL_SECONDS = 3600
+DEFAULT_BATTLE_INTERVAL_SECONDS = 60
+
+
+def battle_loops_value(text):
+    """--battle-loops: how many end-to-end battles one run may fight, 1 to MAX_BATTLE_LOOPS."""
+    value = positive_int(text)
+    if value > MAX_BATTLE_LOOPS:
+        raise argparse.ArgumentTypeError(f"must be at most {MAX_BATTLE_LOOPS}")
+    return value
+
+
+def battle_interval_value(text):
+    """--battle-interval: whole seconds between two battles, 0 to MAX_BATTLE_INTERVAL_SECONDS."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from None
+    if not 0 <= value <= MAX_BATTLE_INTERVAL_SECONDS:
+        raise argparse.ArgumentTypeError(f"must be from 0 to {MAX_BATTLE_INTERVAL_SECONDS} seconds")
+    return value
+
+
+def run_battle_loop(client, loops, interval_seconds, sleep=None):
+    """Fight up to ``loops`` end-to-end battles, pausing ``interval_seconds`` between two of them.
+
+    A battle that returns False (ship HP not 100%, rearm failed, or every battle step refused) ends the loop
+    without failing the run: the next battle would meet the same condition. A battle that raises ends the loop
+    and fails the run. Returns True when the run should be marked failed. ``sleep`` defaults to time.sleep, looked
+    up at call time.
+    """
+    sleep = sleep or time.sleep
+    for number in range(1, loops + 1):
+        if number > 1 and interval_seconds:
+            sleep(interval_seconds)
+        if loops > 1:
+            logging.info(f"Battle {number} of {loops}")
+        try:
+            res = client.runBattleEndToEnd()
+        except Exception as e:
+            logging.error(f"runBattleEndToEnd failed: {redact_secrets(str(e))}")
+            if number < loops:
+                logging.info(f"Stopping the battle loop after battle {number} of {loops}: the battle raised")
+            return True
+        if res is False:
+            logging.info("Battle flow completed but all steps failed (game server PvP restriction); not marking run as failed")
+            if number < loops:
+                logging.info(f"Stopping the battle loop after battle {number} of {loops}: the battle did not run")
+            return False
+    return False
+
+
 def halt_share_value(text):
     try:
         value = float(text)
@@ -1819,6 +1873,21 @@ def main():
         action="store_true",
         default=False,
         help="run end-to-end ship battle (CreateStarBattle5 -> VerifyBattle2 -> FinaliseBattle15)",
+    )
+    parser.add_argument(
+        "--battle-loops",
+        dest="battle_loops",
+        type=battle_loops_value,
+        default=None,
+        help="with --run-battle: fight up to N end-to-end battles in this run (1 to 100, default 1); the loop stops "
+        "early when a battle does not run, for example when ship HP is below 100%%",
+    )
+    parser.add_argument(
+        "--battle-interval",
+        dest="battle_interval",
+        type=battle_interval_value,
+        default=None,
+        help="with --run-battle: seconds to wait between two battles (0 to 3600, default 60)",
     )
     parser.add_argument(
         "--progression-dry-run",
@@ -2054,6 +2123,7 @@ def main():
     single_account_flags = (
         ("--report", args.report), ("--journal", args.journals), ("--output", args.output),
         ("--progression-dry-run", args.progression_dry_run), ("--run-battle", args.run_battle),
+        ("--battle-loops", args.battle_loops is not None), ("--battle-interval", args.battle_interval is not None),
         ("--auth-file", args.auth_file), ("--login-email", args.login_email),
         ("--password-file", args.password_file), ("--device-key", args.device_key),
         ("--training-journal-dir", args.training_journal_dir is not None),
@@ -2190,6 +2260,9 @@ def main():
                                     output_path=args.output))
     if args.journals or args.registry or args.output:
         parser.error("--journal, --registry and --output are only used with --report")
+    for flag, value in (("--battle-loops", args.battle_loops), ("--battle-interval", args.battle_interval)):
+        if value is not None and not args.run_battle:
+            parser.error(f"{flag} needs --run-battle")
 
     # The training journal is opened before SMTP setup, Device/Client construction and login: a bad alias or an
     # unwritable directory exits 2 without touching the network.
@@ -2287,13 +2360,8 @@ def main():
     # Run battle if requested
     runtime_failed = False
     if args.run_battle:
-        try:
-            res = client.runBattleEndToEnd()
-            if res is False:
-                logging.info("Battle flow completed but all steps failed (game server PvP restriction); not marking run as failed")
-        except Exception as e:
-            logging.error(f"runBattleEndToEnd failed: {redact_secrets(str(e))}")
-            runtime_failed = True
+        battle_interval = DEFAULT_BATTLE_INTERVAL_SECONDS if args.battle_interval is None else args.battle_interval
+        runtime_failed = run_battle_loop(client, args.battle_loops or 1, battle_interval)
 
     # Send heartbeat to keep session alive (official client sends every 60s)
     try:
