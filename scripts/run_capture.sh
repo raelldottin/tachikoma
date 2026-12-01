@@ -33,11 +33,12 @@ echo "   - Rebuild ammo (RebuildAmmo3)"
 echo "   - Email/password login if testing (UserEmailPasswordAuthorize4)"
 echo "   - Purchase Scorched Pod (PurchaseCatalog2)"
 echo "   - Get catalog quantities (GetCatalogQuantity)"
+echo "   - Buy dropship mineral crew (CollectDailyReward2 with dailyRewardStatus=CommonCrew)"
 echo ""
 echo "4. Press Ctrl+C here to stop capture and save"
 echo ""
 
-# mitmproxy addon script
+# mitmproxy addon script — writes each capture incrementally so Ctrl+C still saves data
 ADDON_SCRIPT=$(cat << 'EOF'
 import json
 import mitmproxy.http
@@ -52,11 +53,32 @@ TARGET_PATHS = [
     "/UserService/UserEmailPasswordAuthorize4",
     "/ShopService/PurchaseCatalog2",
     "/LibeOpsService/GetCatalogQuantity",
+    "/UserService/CollectDailyReward2",
 ]
 
 class CaptureChecksumInputs:
     def __init__(self):
-        self.captured = []
+        self.output_file = None
+        self.count = 0
+    
+    def _get_output_file(self):
+        if self.output_file is None:
+            self.output_file = ctx.options.get("capture_file", "/tmp/pss_capture.json")
+            # Truncate on first write
+            with open(self.output_file, "w") as f:
+                f.write("[\n")
+        return self.output_file
+    
+    def _write_entry(self, entry_type, entry):
+        output_file = self._get_output_file()
+        # Pretty-print each entry on its own line
+        line = json.dumps([entry_type, entry], separators=(",", ":"))
+        with open(output_file, "a") as f:
+            if self.count > 0:
+                f.write(",\n")
+            f.write("  " + line)
+        self.count += 1
+        ctx.log.info(f"Captured {entry_type}: {entry.get('path', entry.get('status_code', ''))} (total: {self.count})")
     
     def request(self, flow: mitmproxy.http.HTTPFlow):
         if flow.request.host != TARGET_HOST:
@@ -66,7 +88,6 @@ class CaptureChecksumInputs:
         if not any(p in path for p in TARGET_PATHS):
             return
         
-        # Capture request details
         entry = {
             "timestamp": flow.request.timestamp_start,
             "method": flow.request.method,
@@ -76,7 +97,6 @@ class CaptureChecksumInputs:
             "query": dict(flow.request.query),
         }
         
-        # Parse form/JSON body
         if flow.request.content:
             try:
                 if flow.request.headers.get("content-type", "").startswith("application/json"):
@@ -86,8 +106,7 @@ class CaptureChecksumInputs:
             except Exception:
                 entry["body_raw"] = flow.request.content.decode('utf-8', errors='ignore')[:500]
         
-        self.captured.append(("request", entry))
-        ctx.log.info(f"Captured request: {path}")
+        self._write_entry("request", entry)
     
     def response(self, flow: mitmproxy.http.HTTPFlow):
         if flow.request.host != TARGET_HOST:
@@ -109,14 +128,14 @@ class CaptureChecksumInputs:
             except Exception:
                 entry["body_raw"] = str(flow.response.content)[:500]
         
-        self.captured.append(("response", entry))
-        ctx.log.info(f"Captured response: {path} ({flow.response.status_code})")
+        self._write_entry("response", entry)
     
     def done(self):
         output_file = ctx.options.get("capture_file", "/tmp/pss_capture.json")
-        with open(output_file, "w") as f:
-            json.dump(self.captured, f, indent=2)
-        ctx.log.info(f"Saved {len(self.captured)} entries to {output_file}")
+        # Close the JSON array
+        with open(output_file, "a") as f:
+            f.write("\n]\n")
+        ctx.log.info(f"Capture complete: {self.count} entries saved to {output_file}")
 
 addons = [CaptureChecksumInputs()]
 EOF
