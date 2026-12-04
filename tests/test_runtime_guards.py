@@ -1389,6 +1389,18 @@ class TestRunMainHarness(unittest.TestCase):
         with self.assertRaises(AttributeError):
             client.collectEverythingAtOnce()
 
+    def test_battle_loop_reads_only_attributes_the_client_declares(self):
+        import run
+
+        self.assertEqual(getattr(Client, "lastBattleTrophies", "missing"), (None, None))
+        self.assertIsNone(getattr(Client, "lastBattleId", "missing"))
+        self.assertIn("lastBattleTrophies", dir(recording_client()))
+        self.assertEqual(run._battle_trophy_stop(SimpleNamespace(lastBattleTrophies=(5, 4)), 1),
+                         "trophies dropped from 5 to 4")
+        self.assertIsNone(run._battle_trophy_stop(SimpleNamespace(lastBattleTrophies=(5, 5)), 1))
+        self.assertEqual(run._battle_trophy_stop(SimpleNamespace(lastBattleTrophies=(5, None)), 1),
+                         "the trophies after the battle could not be read")
+
 
 class TestExitCodeAggregation(unittest.TestCase):
     """Test truthful exit code aggregation and nonfatal execution sequence (R7)."""

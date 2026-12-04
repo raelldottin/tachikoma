@@ -273,17 +273,22 @@ python run.py --report training --journal alpha.log --journal bravo.log --report
 
 ### Battle Flow
 
-The `--run-battle` flag triggers an end-to-end ship battle:
-1. Ship HP check (must be 100%)
-2. Rearm ship (restock ammo)
-3. HeartBeat4 (keep session alive)
-4. CreateBattle9 (initiate battle — **verified working** against live server)
-5. AcceptBattle5 (accept the battle — **verified working**: `MD5(accessToken + battleId + clientDateTime + SavyChecksum)`)
-6. FinaliseBattle15 (finalize battle — **verified working**, battle accepted)
+The `--run-battle` flag triggers one end-to-end ship battle. The flow stops at the first step that fails, and nothing more is sent after it:
+1. Ship HP check (must be 100%), from a fresh GetShipByUserId read, so damage from an earlier battle in the same run is seen. If the ship cannot be read, the battle does not start.
+2. Trophy read (a fresh login). If the trophies cannot be read, the battle does not start. Each trophy read is an extra login, so every battle performs two extra logins (steps 2 and 9).
+3. Rearm (RebuildAmmo3 for each category, in order). The first refused category (for example "Not enough resources.") stops the rearm, so no further category is sent, and the battle stops before CreateBattle9.
+4. HeartBeat4 (keep session alive).
+5. CreateBattle9 (initiate battle — **verified working** against live server). If it is refused or gives no battleId, the battle stops. No placeholder battleId is ever sent.
+6. AcceptBattle5 (accept the battle — **verified working**: `MD5(accessToken + battleId + clientDateTime + SavyChecksum)`). If it is refused, the battle stops: no wait, no FinaliseBattle15.
+7. Wait 300 seconds after a successful AcceptBattle5, with HeartBeat4 about every 60 seconds. Both the wait and the heartbeats follow the clock, so a sleep cut short never shortens the wait or sends extra heartbeats.
+8. FinaliseBattle15 (finalize battle — **verified working**, battle accepted).
+9. Trophy read again, also when FinaliseBattle15 failed. Both trophy values are logged.
+
+Each battle therefore takes at least 5 minutes. Pressing Ctrl+C during the wait sends no FinaliseBattle15: the battle is left unfinalised, a warning is logged, and the next CreateBattle9 may be refused ("unfinalised battle"), which stops the next battle at step 5. A single `--run-battle` fights one battle; if its trophies dropped, that is logged as a warning and the run is not failed.
 
 All 3 battle endpoints verified against live server with 5 accounts across CI run 31752041641.
 
-To fight several battles in one run, add `--battle-loops N` (1 to 100, default 1, or `unlimited`) and optionally `--battle-interval SECONDS` (0 to 3600, default 60), for example `python run.py --run-battle --battle-loops 5 --battle-interval 120`. Each battle runs the full flow above, including the HP check and the rearm. The loop stops early when a battle does not run (ship HP below 100%, rearm failed, or every battle step refused); that does not fail the run. A battle that raises an error stops the loop and fails the run. With `--battle-loops unlimited` the loop has no count: it keeps fighting until one of those stops it, or until you press Ctrl+C. Ctrl+C during a battle or a pause, with any loop size, ends the loop without failing the run; a second Ctrl+C stops `run.py`. The daily steps run once, after the loop. Both flags need `--run-battle`, and the scheduled daily run still fights one battle.
+To fight several battles in one run, add `--battle-loops N` (1 to 100, default 1, or `unlimited`) and optionally `--battle-interval SECONDS` (0 to 3600, default 60), for example `python run.py --run-battle --battle-loops 5 --battle-interval 120`. Each battle runs the full flow above, including the HP check and the rearm. The loop stops early when a battle does not complete (ship HP below 100%, trophies unreadable, rearm refused, CreateBattle9, AcceptBattle5 or FinaliseBattle15 failed), when trophies dropped during the battle, or when the trophies cannot be read after it; that does not fail the run. A trophy drop is logged as a warning even when the battle did not complete (for example FinaliseBattle15 failed after the battle was accepted). A battle that raises an error stops the loop and fails the run. With `--battle-loops unlimited` the loop has no count: it keeps fighting until one of those stops it, or until you press Ctrl+C. Ctrl+C during a battle or a pause, with any loop size, ends the loop without failing the run; a second Ctrl+C stops `run.py`. The daily steps run once, after the loop. Both flags need `--run-battle`, and the scheduled daily run still fights one battle.
 
 ### Crew Stat Formulas
 
@@ -335,8 +340,8 @@ All 9 formulas from the [Pixel Starships Wiki](https://pixelstarships.fandom.com
    - `--smtp-password-file`: Path to file containing SMTP password.
    - `--recipient`: Recipient email for the log.
    - `--password-file`: Path to file containing game password (for CI).
-   - `--run-battle`: Run end-to-end ship battle.
-   - `--battle-loops`: With `--run-battle`, fight up to N battles in this run (1 to 100, default 1), or `unlimited` to keep fighting until a battle does not run, a battle raises, or Ctrl+C.
+   - `--run-battle`: Run one end-to-end ship battle (at least 5 minutes: 300 s wait between AcceptBattle5 and FinaliseBattle15).
+   - `--battle-loops`: With `--run-battle`, fight up to N battles in this run (1 to 100, default 1), or `unlimited` to keep fighting until a battle does not complete, a trophy drop, a battle raises, or Ctrl+C.
    - `--battle-interval`: With `--run-battle`, seconds between two battles (0 to 3600, default 60).
 
 ## Contributing

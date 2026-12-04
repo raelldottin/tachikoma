@@ -1,7 +1,9 @@
 """--battle-loops and --battle-interval: run the end-to-end battle flow several times in one run.py run.
 
-The battle flow itself (Client.runBattleEndToEnd) is unchanged and covered in tests/test_battle_flow.py; these tests
-pin how run.main() repeats it. No network: the client is a recording fake and time.sleep is patched.
+The battle flow itself (Client.runBattleEndToEnd: trophy read, rearm, CreateBattle9, AcceptBattle5, a 300 s wait with
+heartbeats, FinaliseBattle15, trophy read) is covered in tests/test_battle_flow.py; these tests pin how run.main()
+repeats it, and that the loop stops when a battle drops trophies or its trophies cannot be read afterwards. No network
+and no real waiting: the client is a recording fake (or a real Client with every step scripted) and sleeps are patched.
 """
 
 import io
@@ -9,13 +11,20 @@ import unittest
 from contextlib import redirect_stderr
 from unittest.mock import MagicMock, call, patch
 
+import run
+from tests.test_battle_flow import BattleScript, battle_test_client
 from tests.test_runtime_guards import RUN_MAIN_STEPS, recording_client, run_main
 
 
-def battle_client(outcomes=(True,)):
-    """A recording client whose runBattleEndToEnd returns (or raises) each outcome in turn, then True."""
+def battle_client(outcomes=(True,), trophies=()):
+    """A recording client whose runBattleEndToEnd returns (or raises) each outcome in turn, then True.
+
+    Each battle that returns sets client.lastBattleTrophies to the next (before, after) pair in ``trophies``, else to
+    (1000, 1000): no change, so the loop carries on.
+    """
     client = recording_client()
     queue = list(outcomes)
+    trophy_queue = list(trophies)
     calls = []
 
     def battle(*args, **kwargs):
@@ -24,6 +33,7 @@ def battle_client(outcomes=(True,)):
         outcome = queue.pop(0) if queue else True
         if isinstance(outcome, BaseException):
             raise outcome
+        client.lastBattleTrophies = trophy_queue.pop(0) if trophy_queue else (1000, 1000)
         return outcome
 
     client.runBattleEndToEnd = MagicMock(side_effect=battle)
@@ -158,7 +168,9 @@ class UnlimitedBattleLoopTests(unittest.TestCase):
         self.assertFalse(any(" of inf" in line or "of unlimited" in line for line in logs.output))
 
     def test_ctrl_c_during_a_battle_ends_the_loop_without_failing_and_the_daily_steps_still_run(self):
-        client = battle_client((True, True, KeyboardInterrupt()))
+        # The False after the Ctrl+C is never reached when the loop stops; a loop that swallowed the Ctrl+C and went on
+        # would reach it and stop there (call_count 4) instead of battling forever and hanging the suite.
+        client = battle_client((True, True, KeyboardInterrupt(), False))
         with self.assertLogs(level="INFO") as logs:
             code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "unlimited")
         self.assertEqual(code, 0)
@@ -192,6 +204,125 @@ class UnlimitedBattleLoopTests(unittest.TestCase):
                 code, stderr = parser_error("--run-battle", "--battle-loops", value)
                 self.assertEqual(code, 2)
                 self.assertIn("argument --battle-loops:", stderr)
+
+
+class TrophyStopTests(unittest.TestCase):
+    """The loop stops (without failing the run) when a battle drops trophies or its trophies cannot be read after."""
+
+    def test_trophy_drop_stops_a_five_battle_loop_after_battle_one_without_failing_the_run(self):
+        client = battle_client(trophies=[(1000, 990)])
+        with self.assertLogs(level="INFO") as logs:
+            code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "5")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 1)
+        self.assertEqual(client.step_calls, ["runBattleEndToEnd"] + list(RUN_MAIN_STEPS))
+        sleep.assert_not_called()
+        warnings = [line for line in logs.output if line.startswith("WARNING")]
+        self.assertTrue(any("Trophies dropped from 1000 to 990 in battle 1" in line for line in warnings), warnings)
+        self.assertTrue(any("Stopping the battle loop after battle 1 of 5: trophies dropped from 1000 to 990" in line
+                            for line in warnings), warnings)
+
+    def test_trophy_drop_stops_an_unlimited_loop(self):
+        # The fourth battle returns False, so a loop that ignored the drop would still end (at 4) instead of hanging.
+        client = battle_client((True, True, True, False), trophies=[(1000, 1000), (1000, 1001), (1001, 995)])
+        with self.assertLogs(level="INFO") as logs:
+            code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "unlimited")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [call(60), call(60)])
+        self.assertTrue(any("Trophies dropped from 1001 to 995 in battle 3" in line for line in logs.output))
+        self.assertTrue(any("Stopping the battle loop after battle 3: trophies dropped" in line for line in logs.output))
+
+    def test_unreadable_trophies_after_a_battle_stop_the_loop_without_failing_the_run(self):
+        for pair in ((1000, None), (None, None), None, "garbage", (1000, True)):
+            with self.subTest(pair=pair):
+                client = battle_client(trophies=[pair])
+                with self.assertLogs(level="INFO") as logs:
+                    code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "4")
+                self.assertEqual(code, 0)
+                self.assertEqual(client.runBattleEndToEnd.call_count, 1)
+                sleep.assert_not_called()
+                self.assertTrue(any(line.startswith("WARNING") and "Could not read the trophies after battle 1" in line
+                                    for line in logs.output))
+
+    def test_equal_or_higher_trophies_keep_the_loop_going(self):
+        client = battle_client(trophies=[(1000, 1000), (1000, 1012), (1012, 1012)])
+        with self.assertLogs(level="INFO") as logs:
+            code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [call(60), call(60)])
+        self.assertFalse(any("Trophies dropped" in line or "Stopping the battle loop" in line for line in logs.output))
+
+    def test_run_battle_alone_logs_a_trophy_drop_and_does_not_fail(self):
+        client = battle_client(trophies=[(1000, 990)])
+        with self.assertLogs(level="INFO") as logs:
+            code, sleep = run_with_sleep(client, "--run-battle")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 1)
+        sleep.assert_not_called()
+        self.assertTrue(any("Trophies dropped from 1000 to 990 in battle 1" in line for line in logs.output))
+        self.assertFalse(any("Stopping the battle loop" in line for line in logs.output))
+
+    def test_a_battle_that_did_not_complete_is_logged_as_such(self):
+        client = battle_client((False,))
+        with self.assertLogs(level="INFO") as logs:
+            code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "2")
+        self.assertEqual(code, 0)
+        self.assertTrue(any("The battle did not complete; not marking run as failed" in line for line in logs.output))
+        self.assertTrue(any("Stopping the battle loop after battle 1 of 2: the battle did not complete" in line
+                            for line in logs.output), logs.output)
+        self.assertFalse(any("did not run" in line for line in logs.output))  # it may have run (Finalise failed)
+        self.assertFalse(any("all steps failed" in line for line in logs.output))
+
+    def test_a_trophy_drop_is_reported_even_when_the_battle_did_not_complete(self):
+        # FinaliseBattle15 failed after an accepted battle: False, yet the battle may have counted and cost trophies.
+        client = battle_client((False,), trophies=[(1000, 990)])
+        with self.assertLogs(level="INFO") as logs:
+            code, sleep = run_with_sleep(client, "--run-battle", "--battle-loops", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(client.runBattleEndToEnd.call_count, 1)
+        sleep.assert_not_called()
+        warnings = [line for line in logs.output if line.startswith("WARNING")]
+        self.assertTrue(any("Trophies dropped from 1000 to 990 in battle 1" in line for line in warnings), warnings)
+        self.assertTrue(any("Stopping the battle loop after battle 1 of 3: the battle did not complete" in line
+                            for line in logs.output), logs.output)
+
+    def test_a_battle_that_did_not_complete_with_unread_trophies_after_logs_no_trophy_warning(self):
+        # A battle skipped before it ran (ship HP below 100%, rearm refused...) never reads the trophies after it.
+        for pair in ((1000, None), (None, None), (1000, 1000), (1000, 1010)):
+            with self.subTest(pair=pair):
+                client = battle_client((False,), trophies=[pair])
+                with self.assertLogs(level="INFO") as logs:
+                    code, _ = run_with_sleep(client, "--run-battle", "--battle-loops", "3")
+                self.assertEqual(code, 0)
+                self.assertEqual(client.runBattleEndToEnd.call_count, 1)
+                self.assertFalse(any("Trophies dropped" in line or "Could not read the trophies" in line
+                                     for line in logs.output), logs.output)
+
+    def test_a_failed_finalise_that_dropped_trophies_is_reported_by_the_real_flow(self):
+        client = battle_test_client()
+        script = BattleScript(client, trophies=(1000, 990), finalise=False)
+        with script.patched(patch_time=True), self.assertLogs(level="INFO") as logs:
+            failed = run.run_battle_loop(client, 3, 0)
+        self.assertIs(failed, False)
+        self.assertEqual(script.names().count("createBattle9"), 1)
+        self.assertEqual(script.names().count("finaliseBattle15"), 1)
+        warnings = [line for line in logs.output if line.startswith("WARNING")]
+        self.assertTrue(any("Trophies dropped from 1000 to 990 in battle 1" in line for line in warnings), warnings)
+
+    def test_ctrl_c_during_the_finalise_wait_ends_the_loop_without_finalising_or_failing_the_run(self):
+        client = battle_test_client()
+        script = BattleScript(client, interrupt_on_sleep={1})
+        with script.patched(patch_time=True), self.assertLogs(level="INFO") as logs:
+            failed = run.run_battle_loop(client, 5, 0)
+        self.assertIs(failed, False)
+        self.assertNotIn("finaliseBattle15", script.names())
+        self.assertEqual(script.names().count("acceptBattle5"), 1)
+        script.mocks["finaliseBattle15"].assert_not_called()
+        text = "\n".join(logs.output)
+        self.assertIn("left unfinalised", text)
+        self.assertIn("Battle loop stopped by the user after 0 completed battle(s)", text)
 
 
 class BattleLoopArgumentTests(unittest.TestCase):
