@@ -20,6 +20,8 @@ except ImportError:
 
 THROTTLED = ('<UserService><UserLogin errorMessage="Too many requests. '
              'Please wait a moment and try again."/></UserService>')
+THROTTLED_BARE = ('<UserLogin errorMessage="Too many requests. '
+                  'Please wait a moment and try again."/>')
 SUCCESS = '<UserLogin UserId="123" accessToken="fake-token"><User Id="123"/></UserLogin>'
 REFUSED = '<UserLogin errorMessage="Invalid refresh token"/>'
 
@@ -103,11 +105,31 @@ class TrialLoginCooldownTests(unittest.TestCase):
         self.session_post.assert_called_once()
 
     def test_token_reload_does_not_add_cooldown(self):
-        self.session_post.return_value = reply(THROTTLED)
+        self.session_post.side_effect = [reply(SUCCESS), reply(THROTTLED)]
+        self.assertTrue(self.client.login())
         self.client.quickReload()
         self.sleep.assert_not_called()
-        self.session_post.assert_called_once()
+        self.assertEqual(self.session_post.call_count, 2)
         self.assertFalse(self.client.accessToken)
+
+    def test_bare_user_login_throttle_is_retried(self):
+        self.session_post.side_effect = [reply(THROTTLED_BARE), reply(SUCCESS)]
+        self.assertTrue(self.client.login())
+        self.sleep.assert_called_once_with(60)
+        self.assertEqual(self.session_post.call_count, 2)
+        self.assertEqual(self.client.accessToken, "fake-token")
+
+    def test_retry_after_below_floor_still_waits_sixty(self):
+        self.session_post.side_effect = [reply(THROTTLED, "30"), reply(SUCCESS)]
+        self.assertTrue(self.client.login())
+        self.sleep.assert_called_once_with(60)
+        self.assertEqual(self.session_post.call_count, 2)
+
+    def test_retry_after_cap_is_inclusive(self):
+        self.session_post.side_effect = [reply(THROTTLED, "120"), reply(SUCCESS)]
+        self.assertTrue(self.client.login())
+        self.sleep.assert_called_once_with(120)
+        self.assertEqual(self.session_post.call_count, 2)
 
     def test_throttle_at_final_device_login_does_not_repeat_email_authorization(self):
         self.device.refreshToken = ""
