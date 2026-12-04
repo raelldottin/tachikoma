@@ -511,6 +511,8 @@ class EnvironmentAccountFactory:
 
     def _login(self, credentials: Credentials) -> Any:
         settings = dict(self.client_settings)
+        if self.environ.get("TACHIKOMA_TRIAL_LOGIN_COOLDOWN") == "1":
+            settings["device_login_cooldown"] = True
         if credentials.auth_string:
             device = self.device_cls(language="en", authentication_string=credentials.auth_string)
         else:

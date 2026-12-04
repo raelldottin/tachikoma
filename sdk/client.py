@@ -9,6 +9,8 @@ import requests
 import random
 import logging
 import hashlib
+import math
+from email.utils import parsedate_to_datetime
 from itertools import accumulate
 from typing import NamedTuple
 from xml.parsers.expat import ExpatError
@@ -374,6 +376,36 @@ def _star_markers_by_id(galaxy) -> dict[str, dict]:
 DEFAULT_TIMEOUT = 5  # seconds
 ONE_MINUTE = 60
 MAX_CALLS_PER_MINUTE = 30
+DEVICE_LOGIN_COOLDOWN_SECONDS = 60
+MAX_DEVICE_LOGIN_COOLDOWN_SECONDS = 120
+
+
+def _device_login_throttled(reply) -> bool:
+    """Recognize the service's XML throttle, not a bad password or a transport failure."""
+    if not isinstance(reply, dict):
+        return False
+    service = reply.get("UserService")
+    login = service.get("UserLogin") if isinstance(service, dict) else reply.get("UserLogin")
+    message = login.get("@errorMessage") if isinstance(login, dict) else None
+    return isinstance(message, str) and message.strip().casefold().startswith("too many requests")
+
+
+def _device_login_cooldown(headers) -> int:
+    """Allow a longer server-requested wait, never a shorter one."""
+    value = headers.get("Retry-After", "").strip()
+    try:
+        seconds = int(value)
+    except ValueError:
+        if not value:
+            return DEVICE_LOGIN_COOLDOWN_SECONDS
+        try:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=datetime.timezone.utc)
+            seconds = math.ceil((retry_at - datetime.datetime.now(datetime.timezone.utc)).total_seconds())
+        except (ValueError, OverflowError):
+            return DEVICE_LOGIN_COOLDOWN_SECONDS
+    return max(DEVICE_LOGIN_COOLDOWN_SECONDS, seconds)
 
 
 @sleep_and_retry
@@ -464,6 +496,7 @@ class Client(object):
     def __init__(self, device, settings=None):
         self.device = device
         self.settings = settings or {}
+        self._device_login_cooldown_available = False
 
     @sleep_and_retry
     @limits(calls=MAX_CALLS_PER_MINUTE, period=ONE_MINUTE)
@@ -682,11 +715,23 @@ class Client(object):
             True if the server returned an access token and user data was parsed.
         """
         url = f"{self.baseUrl}/UserService/DeviceLogin17"
-        json = self._build_device_login_payload()
+        while True:
+            r = self.session.post(url, json=self._build_device_login_payload())
+            d = xmltodict.parse(r.content, xml_attribs=True) if r else None
+            if not _device_login_throttled(d):
+                break
+            if self._device_login_cooldown_available:
+                delay = _device_login_cooldown(r.headers)
+                if delay <= MAX_DEVICE_LOGIN_COOLDOWN_SECONDS:
+                    self._device_login_cooldown_available = False
+                    logging.warning("Device login rate limited; waiting %d seconds before one retry.", delay)
+                    time.sleep(delay)
+                    continue
+            self.accessToken = ""
+            logging.error("Device login rate limited; not retrying in this login.")
+            return False
 
-        r = self.session.post(url, json=json)
         if r:
-            d = xmltodict.parse(r.content, xml_attribs=True)
             token = self._extract_access_token(r)
             if token is None:
                 logging.error("{%s}", redact_secrets(str(d)))
@@ -796,6 +841,14 @@ class Client(object):
         session directly and Stages 2-3 are skipped. If only a device session is
         needed (guest/tutorial), Stage 1 alone suffices.
         """
+        self._device_login_cooldown_available = self.settings.get("device_login_cooldown") is True
+        try:
+            return self._login(email, password)
+        finally:
+            # A later token reload during a gameplay request must not inherit the login retry.
+            self._device_login_cooldown_available = False
+
+    def _login(self, email, password):
         # Stage 1: create device session
         if not self.create_device_session():
             return False
