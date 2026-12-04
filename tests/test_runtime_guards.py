@@ -4,6 +4,7 @@
 SMTP pre-validation, exit semantics aggregation, and nonfatal gameplay execution.
 """
 
+import contextlib
 import inspect
 import sys
 import unittest
@@ -21,11 +22,13 @@ from sdk.client import (
     DAILY_REWARD_ALREADY_COLLECTED,
     EXPECTED_REFUSALS,
     FREE_STARBUX_REFUSED,
+    LAB_ROOM_TYPES,
     MARKER_NOT_AT_STAR_SYSTEM,
     ROOM_UPGRADE_BLOCKERS,
     SHIP_UPGRADE_REQUIRED,
     Client,
     _extract_collection,
+    _lab_first_order,
     expected_refusal,
 )
 from sdk.device import Device
@@ -514,6 +517,621 @@ class TestTargetedRoomUpgrade(unittest.TestCase):
         self.assertEqual(upgrade_room_mock.call_count, 2)
         upgrade_room_mock.assert_any_call("1", "101")
         self.client._tryUpgradeShip.assert_called_once()
+
+
+def _lab_designs(lab_type="Laboratory", lab_price="gas:500"):
+    """Bridge 1 -> 2 (mineral:100) and the lab "Science Bay" 10 -> 11 (``lab_price``), typed like ListRoomDesigns2."""
+    return [
+        {"@RoomDesignId": "1", "@RoomName": "Bridge", "@RoomType": "Bridge", "@UpgradeFromRoomDesignId": "0"},
+        {"@RoomDesignId": "2", "@RoomName": "Bridge Lv2", "@RoomType": "Bridge", "@UpgradeFromRoomDesignId": "1",
+         "@PriceString": "mineral:100"},
+        {"@RoomDesignId": "10", "@RoomName": "Science Bay", "@RoomType": lab_type, "@UpgradeFromRoomDesignId": "0"},
+        {"@RoomDesignId": "11", "@RoomName": "Science Bay Lv2", "@RoomType": lab_type,
+         "@UpgradeFromRoomDesignId": "10", "@PriceString": lab_price},
+    ]
+
+
+def _room(room_id, design_id, status="Normal"):
+    return {"@RoomId": room_id, "@RoomStatus": status, "@RoomDesignId": design_id}
+
+
+class TestLabFirstRoomOrder(unittest.TestCase):
+    """_lab_first_order: the first affordable, idle lab (by RoomType, never by name) moves to the front."""
+
+    GAS, MINERAL = 1000, 100  # different on purpose: a swapped total changes the outcome
+
+    def setUp(self):
+        self.bridge = _room("1", "1")
+        self.lab = _room("2", "10")
+        self.rooms = [self.bridge, self.lab]
+
+    def order(self, rooms=None, designs=None, gas=GAS, mineral=MINERAL, skip=()):
+        rooms = self.rooms if rooms is None else rooms
+        return _lab_first_order(rooms, _lab_designs() if designs is None else designs, gas, mineral, skip)
+
+    def assert_unmoved(self, result, rooms=None):
+        rooms = self.rooms if rooms is None else rooms
+        self.assertEqual(result, (rooms, None))
+
+    def test_lab_typed_room_moves_to_the_front(self):
+        self.assertEqual(self.order(), ([self.lab, self.bridge], "Science Bay"))
+        self.assertEqual(self.rooms, [self.bridge, self.lab])  # the input keeps its order
+
+    def test_room_named_laboratory_with_another_type_is_not_moved(self):
+        designs = _lab_designs(lab_type="Storage")
+        designs[2]["@RoomName"], designs[3]["@RoomName"] = "Laboratory", "Laboratory Lv2"
+        self.assert_unmoved(self.order(designs=designs))
+
+    def test_research_room_type_counts_as_a_lab(self):
+        self.assertIn("Research", LAB_ROOM_TYPES)
+        for lab_type in ("Laboratory", "Research"):
+            with self.subTest(lab_type=lab_type):
+                self.assertEqual(self.order(designs=_lab_designs(lab_type=lab_type)),
+                                 ([self.lab, self.bridge], "Science Bay"))
+
+    def test_upgrading_lab_is_not_moved(self):
+        rooms = [self.bridge, _room("2", "10", status="Upgrading")]
+        self.assert_unmoved(self.order(rooms=rooms), rooms)
+
+    def test_lab_price_must_be_gas_or_mineral_strictly_below_its_total(self):
+        for price in ("gas:999", "mineral:99"):
+            with self.subTest(moved=price):
+                self.assertEqual(self.order(designs=_lab_designs(lab_price=price)),
+                                 ([self.lab, self.bridge], "Science Bay"))
+        for price in ("gas:1000", "gas:1001", "mineral:100", "mineral:500", "starbux:1", "", "gas", "gas:abc",
+                      "mineral:1,500", "gas:0", "gas:-5", None):
+            with self.subTest(unmoved=price):
+                designs = _lab_designs(lab_price=price)
+                if price is None:
+                    del designs[3]["@PriceString"]
+                self.assert_unmoved(self.order(designs=designs))
+
+    def test_no_upgrade_design_or_upgrade_to_zero_is_not_moved(self):
+        cases = {"no upgrade row": _lab_designs()[:3]}
+        for upgrade_id in ("0", ""):
+            designs = _lab_designs()
+            designs[3]["@RoomDesignId"] = upgrade_id
+            cases[f"upgrade id {upgrade_id!r}"] = designs
+        for label, designs in cases.items():
+            with self.subTest(label):
+                self.assert_unmoved(self.order(designs=designs))
+
+    def test_room_without_a_design_id_is_never_a_lab(self):
+        # Without the guard None matches a lab design with no id, and the upgrade row with no UpgradeFrom id.
+        designs = [
+            {"@RoomDesignId": "11", "@RoomName": "Lab Lv2", "@RoomType": "Laboratory", "@PriceString": "gas:500"},
+            {"@RoomName": "Ghost Lab", "@RoomType": "Laboratory"},
+        ]
+        rooms = [self.bridge, {"@RoomId": "9", "@RoomStatus": "Normal"}]
+        self.assert_unmoved(self.order(rooms=rooms, designs=designs), rooms)
+
+    def test_first_qualifying_lab_in_ship_order_moves_and_the_rest_keep_their_order(self):
+        bridge_a, lab_a, bridge_b, lab_b = _room("9", "1"), _room("5", "10"), _room("7", "1"), _room("3", "10")
+        rooms = [bridge_a, lab_a, bridge_b, lab_b]
+        with self.subTest("both labs qualify"):
+            self.assertEqual(self.order(rooms=rooms), ([lab_a, bridge_a, bridge_b, lab_b], "Science Bay"))
+        with self.subTest("the first lab is upgrading"):
+            lab_a["@RoomStatus"] = "Upgrading"
+            self.assertEqual(self.order(rooms=rooms), ([lab_b, bridge_a, lab_a, bridge_b], "Science Bay"))
+
+    def test_missing_or_non_text_room_type_is_tolerated(self):
+        for room_type in (None, {}, "  ", 7, "laboratory"):
+            with self.subTest(unmoved=room_type):
+                designs = _lab_designs()
+                if room_type is None:
+                    del designs[2]["@RoomType"]
+                else:
+                    designs[2]["@RoomType"] = room_type
+                self.assert_unmoved(self.order(designs=designs))
+        with self.subTest(moved=" Laboratory "):
+            self.assertEqual(self.order(designs=_lab_designs(lab_type=" Laboratory ")),
+                             ([self.lab, self.bridge], "Science Bay"))
+
+    def test_requested_lab_is_not_moved_again(self):
+        self.assert_unmoved(self.order(skip={"2"}))
+
+    def test_unparseable_totals_move_nothing(self):
+        for gas in ("x", None):
+            with self.subTest(gas=gas):
+                self.assert_unmoved(self.order(gas=gas))
+        with self.subTest(mineral=None):
+            self.assert_unmoved(self.order(designs=_lab_designs(lab_price="mineral:50"), mineral=None))
+
+    def test_nothing_qualifies_returns_the_rooms_in_their_order(self):
+        rooms = [self.bridge, _room("3", "1")]
+        result, name = self.order(rooms=rooms)
+        self.assertEqual((result, name), (rooms, None))
+        self.assertIsNot(result, rooms)  # a new list: the caller's list is never handed back to be mutated
+
+    def test_next_design_is_the_one_upgrading_from_the_lab_not_the_next_id(self):
+        with self.subTest("the upgrade row has an unrelated id; design id + 1 is a starbux room"):
+            designs = _lab_designs()
+            designs[3]["@RoomDesignId"] = "57"
+            designs.append({"@RoomDesignId": "11", "@RoomName": "Vent", "@RoomType": "Storage",
+                            "@UpgradeFromRoomDesignId": "0", "@PriceString": "starbux:5"})
+            self.assertEqual(self.order(designs=designs), ([self.lab, self.bridge], "Science Bay"))
+        with self.subTest("the real upgrade is priced out; design id + 1 is cheap"):
+            designs = _lab_designs(lab_price="gas:5000")
+            designs[3]["@RoomDesignId"] = "57"
+            designs.append({"@RoomDesignId": "11", "@RoomName": "Vent", "@RoomType": "Storage",
+                            "@UpgradeFromRoomDesignId": "0", "@PriceString": "gas:5"})
+            self.assert_unmoved(self.order(designs=designs))
+
+    def test_the_first_row_upgrading_from_the_lab_prices_it(self):
+        # Two rows upgrade from the lab's design: the first one in row order is its next design, never the last.
+        extra = {"@RoomDesignId": "12", "@RoomName": "Science Bay Lv2b", "@RoomType": "Laboratory",
+                 "@UpgradeFromRoomDesignId": "10"}
+        with self.subTest("the first row is affordable, a later one is not"):
+            designs = _lab_designs()
+            designs.append({**extra, "@PriceString": "gas:5000"})
+            self.assertEqual(self.order(designs=designs), ([self.lab, self.bridge], "Science Bay"))
+        with self.subTest("the first row is priced out, a later one is cheap"):
+            designs = _lab_designs(lab_price="gas:5000")
+            designs.append({**extra, "@PriceString": "gas:5"})
+            self.assert_unmoved(self.order(designs=designs))
+
+    def test_a_lab_without_a_room_status_is_idle_as_the_upgrade_loop_treats_it(self):
+        # upgradeRooms' loop skips only an "Upgrading" room, so a lab with no (or another) status still upgrades there
+        # and must still be put first.
+        for status in (None, "Ready"):
+            with self.subTest(status=status):
+                lab = {"@RoomId": "2", "@RoomDesignId": "10"}
+                if status is not None:
+                    lab["@RoomStatus"] = status
+                self.assertEqual(self.order(rooms=[self.bridge, lab]), ([lab, self.bridge], "Science Bay"))
+
+    def test_a_price_amount_must_be_plain_digits(self):
+        # int() alone would accept all of these.
+        for price in ("gas:+400", "gas: 400", "gas:400 ", "gas:4_00"):
+            with self.subTest(unmoved=price):
+                self.assert_unmoved(self.order(designs=_lab_designs(lab_price=price)))
+
+    def test_a_lab_that_cannot_upgrade_does_not_hide_a_later_one_that_can(self):
+        # The first lab (design 10) cannot upgrade now; a second lab at another level (12 -> 13, gas:500) can and is the
+        # one moved. A scan that gave up at the first lab would move nothing.
+        second_level = [
+            {"@RoomDesignId": "12", "@RoomName": "Science Bay Lv3", "@RoomType": "Laboratory",
+             "@UpgradeFromRoomDesignId": "0"},
+            {"@RoomDesignId": "13", "@RoomName": "Science Bay Lv4", "@RoomType": "Laboratory",
+             "@UpgradeFromRoomDesignId": "12", "@PriceString": "gas:500"},
+        ]
+        first_lab_cases = (
+            ("its next level is priced out", _lab_designs(lab_price="gas:5000")),
+            ("it has no next level", [d for d in _lab_designs() if d["@RoomDesignId"] != "11"]),
+        )
+        second_lab = _room("3", "12")
+        for label, designs in first_lab_cases:
+            with self.subTest(label):
+                self.assertEqual(self.order(rooms=[self.bridge, self.lab, second_lab], designs=designs + second_level),
+                                 ([second_lab, self.bridge, self.lab], "Science Bay Lv3"))
+
+
+LAB_FIRST_LINE = "[SyntheticCaptain] Research needs a lab upgrade: trying Science Bay first."
+LAB_REFUSAL = '<AddResearch errorMessage="Please upgrade your lab room."/>'
+LAB_NONE_LINE = "[SyntheticCaptain] No lab room can upgrade now; rooms keep ship order."
+
+
+class TestLabFirstRoomUpgrade(unittest.TestCase):
+    """upgradeResearches records a lab refusal; the next upgradeRooms sends the lab upgrade before earlier rooms."""
+
+    def setUp(self):
+        self.device = MagicMock(spec=Device)
+        self.device.languageKey = "en"
+        self.client = Client(device=self.device)
+        self.client.accessToken = "00000000-1111-2222-3333-444444444444"
+        self.client.info = {"@Name": "SyntheticCaptain"}
+        self.client.listRoomDesigns2 = MagicMock(return_value=True)
+        self.client.roomDesigns = {"RoomDesign": [
+            {"@RoomDesignId": "100", "@RoomName": "Engine", "@RoomType": "Engine"},
+            {"@RoomDesignId": "101", "@RoomName": "Engine II", "@RoomType": "Engine",
+             "@UpgradeFromRoomDesignId": "100", "@PriceString": "mineral:100"},
+            {"@RoomDesignId": "200", "@RoomName": "Shield", "@RoomType": "Shield"},
+            {"@RoomDesignId": "201", "@RoomName": "Shield II", "@RoomType": "Shield",
+             "@UpgradeFromRoomDesignId": "200", "@PriceString": "gas:900"},
+            {"@RoomDesignId": "300", "@RoomName": "Science Bay", "@RoomType": "Laboratory"},
+            {"@RoomDesignId": "301", "@RoomName": "Science Bay II", "@RoomType": "Laboratory",
+             "@UpgradeFromRoomDesignId": "300", "@PriceString": "gas:400"},
+        ]}
+        self.client.listUpgradingRooms = MagicMock()
+        self.client.getShipByUserId = MagicMock()
+        self.client.shipByUserId = {"Ship": {"Rooms": {"Room": [
+            {"@RoomId": "1", "@RoomStatus": "Normal", "@RoomDesignId": "100"},
+            {"@RoomId": "2", "@RoomStatus": "Normal", "@RoomDesignId": "200"},
+            {"@RoomId": "3", "@RoomStatus": "Upgrading", "@RoomDesignId": "100"},
+            {"@RoomId": "4", "@RoomStatus": "Normal", "@RoomDesignId": "300"},
+        ]}}}
+        self.client.mineralTotal = 500
+        self.client.gasTotal = 500
+        self.client.collectAllResources = MagicMock()
+
+    def upgrade_rooms(self, reply="<UpgradeRoom2/>"):
+        """upgradeRooms' result, its upgradeRoom calls and its INFO lines."""
+        self.client.request = MagicMock(return_value=MagicMock(text=reply))
+        with patch.object(self.client, "upgradeRoom", wraps=self.client.upgradeRoom) as targeted, \
+                patch("logging.info") as info:
+            result = self.client.upgradeRooms()
+        return result, [c.args for c in targeted.call_args_list], [c.args[0] for c in info.call_args_list]
+
+    def upgrade_researches(self, replies):
+        """upgradeResearches over research designs 3 and 9 (both affordable, separate lines) with these replies."""
+        self.client.listAllResearches = MagicMock()
+        self.client.listAllResearchDesigns2 = MagicMock()
+        self.client.allResearches = {"Research": []}
+        self.client.allResearchDesigns = {"ResearchDesign": [  # type: ignore
+            {"@ResearchDesignId": "3", "@RootResearchDesignId": "1", "@GasCost": "50", "@StarbuxCost": "0",
+             "@ResearchName": "Advanced Training Lv3"},
+            {"@ResearchDesignId": "9", "@RootResearchDesignId": "9", "@GasCost": "50", "@StarbuxCost": "0",
+             "@ResearchName": "Gas Crafting"},
+        ]}
+        self.client.gasTotal = 1000
+        self.client.request = MagicMock(
+            side_effect=lambda url, method, data=None: MagicMock(
+                text=replies[url.split("researchDesignId=")[1].split("&")[0]]))
+        return self.client.upgradeResearches()
+
+    def test_upgrade_researches_sets_the_flag_on_a_lab_refusal_and_resets_it_each_call(self):
+        self.assertFalse(Client(device=self.device).labUpgradeRequired)
+        cases = (
+            # (label, flag before, replies, result, flag after)
+            ("lab refusal, then a start", False, {"3": LAB_REFUSAL, "9": "<AddResearch/>"}, True, True),
+            ("no lab refusal", True, {"3": "<AddResearch/>", "9": "<AddResearch/>"}, True, False),
+            ("a refused first attempt", True, {"3": '<AddResearch errorMessage="x"/>', "9": "<AddResearch/>"},
+             False, False),
+            ("lab refusal, then a refused first start", False,
+             {"3": LAB_REFUSAL, "9": '<AddResearch errorMessage="x"/>'}, False, True),
+        )
+        for label, before, replies, result, after in cases:
+            with self.subTest(label):
+                self.client.labUpgradeRequired = before
+                self.assertEqual(self.upgrade_researches(replies), result)
+                self.assertIs(self.client.labUpgradeRequired, after)
+        with self.subTest("a start, then a lab refusal"):
+            self.client._freeResearchSlots = MagicMock(return_value=2)  # type: ignore
+            self.client.labUpgradeRequired = False
+            self.assertIs(self.upgrade_researches({"3": "<AddResearch/>", "9": LAB_REFUSAL}), True)
+            self.assertEqual(self.client.request.call_count, 2)  # type: ignore
+            self.assertIs(self.client.labUpgradeRequired, True)
+
+    def test_two_lab_refusals_leave_the_flag_set(self):
+        # Every lab refusal sets the flag; a second one must not clear it again.
+        self.client._freeResearchSlots = MagicMock(return_value=2)
+        self.client.labUpgradeRequired = False
+        self.assertIs(self.upgrade_researches({"3": LAB_REFUSAL, "9": LAB_REFUSAL}), True)
+        self.assertEqual(self.client.request.call_count, 2)
+        self.assertIs(self.client.labUpgradeRequired, True)
+
+    def test_upgrade_researches_resets_the_flag_before_reading_the_research_lists(self):
+        # A read that fails (here, raises) must not leave the last run's lab refusal for upgradeRooms to act on.
+        self.client.listAllResearches = MagicMock(side_effect=RuntimeError("unparseable reply"))
+        self.client.listAllResearchDesigns2 = MagicMock()
+        self.client.labUpgradeRequired = True
+        with contextlib.suppress(RuntimeError):
+            self.client.upgradeResearches()
+        self.client.listAllResearches.assert_called_once_with()
+        self.assertIs(self.client.labUpgradeRequired, False)
+
+    def test_lab_first_collects_once_before_the_first_pass_only(self):
+        # One collect prices the lab before pass 1, then one after each upgrade; pass 2 (which requests nothing) does
+        # not collect again.
+        self.client.labUpgradeRequired = True
+        _, calls, _ = self.upgrade_rooms()
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 2)  # type: ignore
+        self.assertEqual(self.client.collectAllResources.call_count, 3)  # type: ignore
+
+    def test_flag_set_sends_the_lab_upgrade_before_earlier_rooms(self):
+        self.client.labUpgradeRequired = True
+        result, calls, lines = self.upgrade_rooms()
+        self.assertTrue(result)
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.assertEqual(lines.count(LAB_FIRST_LINE), 1)
+        self.assertLess(lines.index(LAB_FIRST_LINE),
+                        lines.index("[SyntheticCaptain] Upgrading Science Bay to Science Bay II."))
+
+    def test_flag_clear_keeps_ship_order(self):
+        result, calls, lines = self.upgrade_rooms()
+        self.assertTrue(result)
+        self.assertEqual(calls, [("1", "101"), ("4", "301")])
+        self.assertFalse([line for line in lines if "lab upgrade" in line])
+
+    def test_upgrade_rooms_consumes_the_flag(self):
+        with self.subTest("a run"):
+            self.client.labUpgradeRequired = True
+            self.upgrade_rooms()
+            self.assertIs(self.client.labUpgradeRequired, False)
+            _, calls, lines = self.upgrade_rooms()  # the next call (a later battle loop) uses ship order again
+            self.assertEqual(calls, [("1", "101"), ("4", "301")])
+            self.assertNotIn(LAB_FIRST_LINE, lines)
+        with self.subTest("no room designs"):
+            self.client.roomDesigns = {}
+            self.client.labUpgradeRequired = True
+            self.assertEqual(self.upgrade_rooms()[:2], (True, []))
+            self.assertIs(self.client.labUpgradeRequired, False)
+
+    def test_lab_first_still_stops_at_a_blocker(self):
+        self.client.labUpgradeRequired = True
+        result, calls, _ = self.upgrade_rooms(reply=ROOM_UPGRADE_BLOCKERS[0])
+        self.assertTrue(result)
+        self.assertEqual(calls, [("4", "301")])
+        self.assertTrue(self.client.max_room_upgrades)
+        self.client.collectAllResources.assert_called_once_with()  # type: ignore  # the one before the first pass
+
+    def test_lab_goes_first_again_after_a_ship_upgrade_restart(self):
+        self.client.labUpgradeRequired = True
+        self.client._tryUpgradeShip = MagicMock(return_value=True)  # type: ignore
+        replies = iter([SHIP_UPGRADE_REQUIRED])
+        self.client.request = MagicMock(side_effect=lambda *a, **k: MagicMock(text=next(replies, "<UpgradeRoom2/>")))
+        with patch.object(self.client, "upgradeRoom", wraps=self.client.upgradeRoom) as targeted, \
+                patch("logging.info") as info:
+            self.assertTrue(self.client.upgradeRooms())
+        self.assertEqual([c.args for c in targeted.call_args_list], [("4", "301"), ("4", "301"), ("1", "101")])
+        self.assertEqual([c.args[0] for c in info.call_args_list].count(LAB_FIRST_LINE), 2)
+        self.client._tryUpgradeShip.assert_called_once()  # type: ignore
+
+    def test_each_pass_reorders_with_the_totals_after_the_last_collect(self):
+        # Pass 1: only the Engine (mineral:100) is affordable. Its collect (the second, after the one before the first
+        # pass) raises gas to 1000, so pass 2 tries the lab (gas:400) before the Shield (gas:900), though the Shield
+        # comes first in ship order.
+        self.client.gasTotal = 300
+        gas = iter([300, 1000])
+        self.client.collectAllResources = MagicMock(
+            side_effect=lambda: setattr(self.client, "gasTotal", next(gas, 1000)))
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101"), ("4", "301"), ("2", "201")])
+        self.assertEqual(lines.count(LAB_FIRST_LINE), 1)
+
+    def upgrade_rooms_by_room(self, replies):
+        """upgradeRooms with UpgradeRoom2 replying ``replies[roomId]`` (default success): result, calls, INFO lines."""
+        def reply(url, *_args, **_kwargs):
+            return MagicMock(text=replies.get(url.split("roomId=")[1].split("&")[0], "<UpgradeRoom2/>"))
+        self.client.request = MagicMock(side_effect=reply)
+        with patch.object(self.client, "upgradeRoom", wraps=self.client.upgradeRoom) as targeted, \
+                patch("logging.info") as info:
+            result = self.client.upgradeRooms()
+        return result, [c.args for c in targeted.call_args_list], [c.args[0] for c in info.call_args_list]
+
+    def test_a_lab_that_needs_a_hull_upgrade_falls_back_to_ship_order(self):
+        # The lab needs a hull upgrade the run cannot make. Room work must not end before the rooms ahead of the lab
+        # in ship order (room 1) are tried, and must stop at the lab as today's order does (room 5 is not tried).
+        self.client.shipByUserId["Ship"]["Rooms"]["Room"].append(
+            {"@RoomId": "5", "@RoomStatus": "Normal", "@RoomDesignId": "100"})
+        self.client._tryUpgradeShip = MagicMock(return_value=False)  # type: ignore
+        self.client.labUpgradeRequired = True
+        result, calls, lines = self.upgrade_rooms_by_room({"4": SHIP_UPGRADE_REQUIRED})
+        self.assertTrue(result)
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.assertTrue(self.client.max_room_upgrades)
+        self.client._tryUpgradeShip.assert_called_once()  # type: ignore
+        self.assertIn(f"[SyntheticCaptain] Blocker encountered: {SHIP_UPGRADE_REQUIRED}", lines)
+
+    def test_a_lab_still_hull_gated_after_the_hull_upgrade_falls_back_too(self):
+        # The hull upgrade succeeds, but the lab still needs a higher hull after the restart. With the one hull upgrade
+        # per run already made, the lab falls back to ship order the same way.
+        self.client._tryUpgradeShip = MagicMock(return_value=True)  # type: ignore
+        replies = iter([SHIP_UPGRADE_REQUIRED, SHIP_UPGRADE_REQUIRED])  # the lab, before and after the hull upgrade
+        self.client.request = MagicMock(side_effect=lambda *a, **k: MagicMock(text=next(replies, "<UpgradeRoom2/>")))
+        self.client.labUpgradeRequired = True
+        with patch.object(self.client, "upgradeRoom", wraps=self.client.upgradeRoom) as targeted:
+            self.assertTrue(self.client.upgradeRooms())
+        self.assertEqual([c.args for c in targeted.call_args_list], [("4", "301"), ("4", "301"), ("1", "101")])
+        self.assertTrue(self.client.max_room_upgrades)
+
+    def test_lab_is_priced_on_totals_refreshed_after_research(self):
+        # upgradeResearches does not collect after its last start, so gasTotal can still count gas research spent.
+        self.client.gasTotal = 1000  # stale
+        self.client.roomDesigns["RoomDesign"][5]["@PriceString"] = "gas:800"
+        self.client.collectAllResources = MagicMock(side_effect=lambda: setattr(self.client, "gasTotal", 500))
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101")])
+        self.assertNotIn(LAB_FIRST_LINE, lines)
+        self.assertIn(LAB_NONE_LINE, lines)
+
+    def test_a_lab_the_loop_cannot_request_adds_no_pass(self):
+        # R1: the lab's upgrade row (301) comes before its own row (300), so the loop never requests it even when it
+        # is moved first. Its collects must not start new passes: two passes, as without the lab, and no lab request.
+        designs = self.client.roomDesigns["RoomDesign"]
+        designs[4], designs[5] = designs[5], designs[4]
+        self.client.shipByUserId["Ship"]["Rooms"]["Room"].append(
+            {"@RoomId": "5", "@RoomStatus": "Normal", "@RoomDesignId": "100"})
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101"), ("5", "101")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 2)  # type: ignore
+        self.assertEqual(lines.count(LAB_FIRST_LINE), 2)  # one per pass: "trying", not "sent"
+
+    def test_lab_priced_at_its_total_is_not_moved_but_keeps_today_rule(self):
+        self.client.roomDesigns["RoomDesign"][5]["@PriceString"] = "gas:500"  # == gasTotal
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101"), ("4", "301")])  # today's loop still asks for it in its turn
+        self.assertNotIn(LAB_FIRST_LINE, lines)
+
+    def test_a_refusal_after_a_start_that_is_not_the_lab_leaves_the_flag_clear(self):
+        self.client._freeResearchSlots = MagicMock(return_value=2)
+        self.client.labUpgradeRequired = True
+        self.assertIs(self.upgrade_researches({"3": "<AddResearch/>", "9": '<AddResearch errorMessage="x"/>'}), True)
+        self.assertEqual(self.client.request.call_count, 2)
+        self.assertIs(self.client.labUpgradeRequired, False)
+
+    def test_flag_clear_adds_no_pass_for_an_affordable_lab(self):
+        # Without the flag a collect that leaves a lab affordable is not a reason to start a new pass.
+        _, calls, _ = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101"), ("4", "301")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 2)  # type: ignore
+
+    def test_a_collect_that_leaves_the_lab_unaffordable_adds_no_pass(self):
+        # Lab first, but the lab (gas:9999) never qualifies: one pass upgrades rooms 1 and 5, a second finds nothing.
+        self.client.roomDesigns["RoomDesign"][5]["@PriceString"] = "gas:9999"
+        self.client.shipByUserId["Ship"]["Rooms"]["Room"].append(
+            {"@RoomId": "5", "@RoomStatus": "Normal", "@RoomDesignId": "100"})
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101"), ("5", "101")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 2)  # type: ignore
+        self.assertEqual(lines.count(LAB_NONE_LINE), 1)
+
+    def test_a_lab_already_requested_starts_no_later_pass(self):
+        # Pass 1 sends the lab (4) first, then rooms 1 and 5; room 5's collect funds both Shields (2, 6). Pass 2 sends
+        # them in ship order. The lab, requested in pass 1, is still affordable but must not restart pass 2: three
+        # passes in all.
+        self.client.shipByUserId = {"Ship": {"Rooms": {"Room": [
+            _room("1", "100"), _room("2", "200"), _room("6", "200"), _room("3", "100", status="Upgrading"),
+            _room("4", "300"), _room("5", "100")]}}}
+        gas = iter([500, 500, 500, 1000])  # before pass 1, then after rooms 4, 1 and 5
+        self.client.collectAllResources = MagicMock(
+            side_effect=lambda: setattr(self.client, "gasTotal", next(gas, 1000)))
+        self.client.labUpgradeRequired = True
+        _, calls, _ = self.upgrade_rooms()
+        self.assertEqual(calls, [("4", "301"), ("1", "101"), ("5", "101"), ("2", "201"), ("6", "201")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 3)  # type: ignore
+
+    def test_without_room_designs_the_flag_collects_nothing(self):
+        # The lab pre-collect prices the lab; with no room designs no room is priced, so nothing is collected.
+        cases = (("an empty collection", {}, True), ("an error reply", {"errorMessage": "x"}, False),
+                 ("nothing listed", None, False))
+        for label, designs, result in cases:
+            with self.subTest(label):
+                self.client.roomDesigns = designs
+                self.client.collectAllResources = MagicMock()
+                self.client.labUpgradeRequired = True
+                self.assertEqual(self.upgrade_rooms()[:2], (result, []))
+                self.client.collectAllResources.assert_not_called()
+                self.assertIs(self.client.labUpgradeRequired, False)
+
+    def test_a_qualifying_lab_without_a_name_still_counts_as_put_first(self):
+        # Whether the lab was put first is _lab_first_order's verdict, not its name's truthiness. An unnamed lab is
+        # moved first but never requested (the loop needs a room name), so its collects must not restart the pass and
+        # the "no lab" line must not appear: two passes, as for a named lab the loop cannot request.
+        del self.client.roomDesigns["RoomDesign"][4]["@RoomName"]
+        self.client.shipByUserId["Ship"]["Rooms"]["Room"].append(_room("5", "100"))
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101"), ("5", "101")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 2)  # type: ignore
+        self.assertNotIn(LAB_NONE_LINE, lines)
+
+    def test_a_hull_refusal_without_a_moved_lab_stops_at_once(self):
+        # Room 1's hull refusal, with no hull upgrade, stops room work in the same pass as before lab first: it is not
+        # the lab fallback (no second pass, no lab line), whether the flag is clear or set with no lab to move.
+        fallback_line = "[SyntheticCaptain] The lab needs a ship upgrade first; rooms keep ship order."
+        for label, flag in (("flag clear", False), ("flag set, lab priced out", True)):
+            with self.subTest(label):
+                self.client.roomDesigns["RoomDesign"][5]["@PriceString"] = "gas:9999"
+                self.client.listUpgradingRooms = MagicMock()
+                self.client._tryUpgradeShip = MagicMock(return_value=False)
+                self.client.labUpgradeRequired = flag
+                result, calls, lines = self.upgrade_rooms_by_room({"1": SHIP_UPGRADE_REQUIRED})
+                self.assertTrue(result)
+                self.assertEqual(calls, [("1", "101")])
+                self.assertEqual(self.client.listUpgradingRooms.call_count, 1)
+                self.assertNotIn(fallback_line, lines)
+
+    def test_after_the_hull_fallback_a_second_lab_is_not_put_first(self):
+        # The hull-blocked lab sends room work back to ship order for the rest of the run: a second affordable lab
+        # (room 7, after the first) is not moved ahead, and work stops at the first lab.
+        self.client.shipByUserId["Ship"]["Rooms"]["Room"].append(
+            {"@RoomId": "7", "@RoomStatus": "Normal", "@RoomDesignId": "300"})
+        self.client._tryUpgradeShip = MagicMock(return_value=False)
+        self.client.labUpgradeRequired = True
+        result, calls, _ = self.upgrade_rooms_by_room({"4": SHIP_UPGRADE_REQUIRED})
+        self.assertTrue(result)
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.assertTrue(self.client.max_room_upgrades)
+
+    def test_a_lab_put_first_is_not_reported_missing_on_a_later_pass(self):
+        # Pass 1 puts the lab first and sends it; pass 2 (the lab now requested) must not claim no lab could upgrade.
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms()
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 2)  # type: ignore
+        self.assertNotIn(LAB_NONE_LINE, lines)
+
+    def test_an_unnamed_lab_put_first_logs_no_trying_line(self):
+        # An unnamed lab is put first but has no name to report: no "trying  first." line with a blank name.
+        del self.client.roomDesigns["RoomDesign"][4]["@RoomName"]
+        self.client.labUpgradeRequired = True
+        _, _, lines = self.upgrade_rooms()
+        self.assertFalse([line for line in lines if "Research needs a lab upgrade" in line])
+
+    def test_a_collect_that_makes_an_unnamed_lab_qualify_restarts_the_pass(self):
+        # Mid-pass, "the lab now qualifies" is _lab_first_order's verdict, not its name's truthiness. Ship order: the
+        # Shield (gas:900), Engine 1, the unnamed lab (gas:400), Engine 5. Gas is 300 until Engine 1's collect raises
+        # it to 1000; the lab then qualifies, so a new pass starts and sends the Shield before Engine 5.
+        del self.client.roomDesigns["RoomDesign"][4]["@RoomName"]
+        self.client.shipByUserId = {"Ship": {"Rooms": {"Room": [
+            _room("2", "200"), _room("1", "100"), _room("4", "300"), _room("5", "100")]}}}
+        self.client.gasTotal = 300
+        gas = iter([300, 1000])  # before pass 1, then after Engine 1
+        self.client.collectAllResources = MagicMock(
+            side_effect=lambda: setattr(self.client, "gasTotal", next(gas, 1000)))
+        self.client.labUpgradeRequired = True
+        _, calls, _ = self.upgrade_rooms()
+        self.assertEqual(calls, [("1", "101"), ("2", "201"), ("5", "101")])
+        self.assertEqual(self.client.listUpgradingRooms.call_count, 3)  # type: ignore
+
+    def test_the_hull_fallback_says_why_rooms_keep_ship_order(self):
+        fallback_line = "[SyntheticCaptain] The lab needs a ship upgrade first; rooms keep ship order."
+        self.client._tryUpgradeShip = MagicMock(return_value=False)
+        self.client.labUpgradeRequired = True
+        _, calls, lines = self.upgrade_rooms_by_room({"4": SHIP_UPGRADE_REQUIRED})
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.assertEqual(lines.count(fallback_line), 1)
+        self.assertLess(lines.index(fallback_line), lines.index("[SyntheticCaptain] Upgrading Engine to Engine II."))
+
+    def test_a_room_design_read_that_raises_still_consumes_the_flag(self):
+        # The flag is one run's request: a design read that raises must not leave it for a later upgradeRooms call.
+        del self.client.roomDesigns
+        self.client.listRoomDesigns2 = MagicMock(side_effect=RuntimeError("unparseable reply"))
+        self.client.labUpgradeRequired = True
+        with patch("logging.exception"):
+            self.assertIs(self.client.upgradeRooms(), False)
+        self.client.listRoomDesigns2.assert_called_once_with()
+        self.assertIs(self.client.labUpgradeRequired, False)
+        self.client.collectAllResources.assert_not_called()  # type: ignore
+
+    def test_after_the_hull_fallback_a_hull_refusal_ahead_of_the_lab_tries_no_second_hull_upgrade(self):
+        # At most one hull upgrade per run: after the lab's fallback, room 1's own hull refusal stops room work without
+        # a second UpgradeShip attempt.
+        self.client._tryUpgradeShip = MagicMock(return_value=False)
+        self.client.labUpgradeRequired = True
+        result, calls, lines = self.upgrade_rooms_by_room({"4": SHIP_UPGRADE_REQUIRED, "1": SHIP_UPGRADE_REQUIRED})
+        self.assertTrue(result)
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.client._tryUpgradeShip.assert_called_once()
+        self.assertTrue(self.client.max_room_upgrades)
+        self.assertIn(f"[SyntheticCaptain] Blocker encountered: {SHIP_UPGRADE_REQUIRED}", lines)
+
+    def test_room_designs_read_in_this_call_still_collect_once_before_the_first_pass(self):
+        # The lab pre-collect runs once whether the designs were cached or are read now: one before pass 1, then one
+        # after each of the two upgrades.
+        designs = self.client.roomDesigns
+        del self.client.roomDesigns
+        self.client.listRoomDesigns2 = MagicMock(side_effect=lambda: setattr(self.client, "roomDesigns", designs))
+        self.client.labUpgradeRequired = True
+        _, calls, _ = self.upgrade_rooms()
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.client.listRoomDesigns2.assert_called_once_with()
+        self.assertEqual(self.client.collectAllResources.call_count, 3)  # type: ignore
+
+    def test_a_sent_lab_is_not_sent_again_on_a_later_pass(self):
+        # Each room is requested at most once per run, the lab too. The mocked ship never shows the lab Upgrading, so a
+        # lab let back in for another pass would be sent again and the passes would not end (bounded here at 5).
+        passes = []
+
+        def read_ship():
+            passes.append(1)
+            if len(passes) > 5:
+                raise RuntimeError("too many passes")
+
+        self.client.listUpgradingRooms = MagicMock(side_effect=read_ship)
+        self.client.labUpgradeRequired = True
+        with patch("logging.exception"):
+            result, calls, _ = self.upgrade_rooms()
+        self.assertIs(result, True)
+        self.assertEqual(calls, [("4", "301"), ("1", "101")])
+        self.assertEqual(len(passes), 2)
 
 
 def _ship_reply(design_id="20", level="2", upgrade_design_id="0"):

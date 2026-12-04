@@ -76,6 +76,48 @@ ROOM_UPGRADE_BLOCKERS = (
 PLACE_REPLY_TEXT_LIMIT = 300
 PLACE_REPLY_ELEMENT_LIMIT = 12
 PLACE_REPLY_MESSAGE_LIMIT = 3
+# RoomDesign@RoomType values of the laboratory, the room "Please upgrade your lab room." asks for. "Laboratory" is the
+# fake's and the benchmarks' value; "Research" is believed to be the live one. No live ListRoomDesigns2 capture exists
+# (tests/fixtures holds only synthetic room designs), so neither is verified. A name is never used.
+LAB_ROOM_TYPES = ("Laboratory", "Research")
+
+
+def _strictly_affordable(price, gas_total, mineral_total) -> bool:
+    """True when ``price`` is ``gas:N`` or ``mineral:N`` with ``0 < N < total``; never starbux or an unknown price."""
+    kind, _, amount = price.partition(":") if isinstance(price, str) else ("", "", "")
+    total = {"gas": gas_total, "mineral": mineral_total}.get(kind)
+    if total is None or not amount.isdigit():
+        return False
+    try:
+        return 0 < int(amount) < int(total)
+    except (TypeError, ValueError):
+        return False
+
+
+def _lab_first_order(rooms, room_designs, gas_total, mineral_total, skip_room_ids=()):
+    """``(rooms, lab name)`` with the first lab room in ship order that can upgrade now moved to the front.
+
+    A lab is a room whose own design's ``@RoomType`` (stripped, exact case) is in LAB_ROOM_TYPES. It qualifies when it
+    is not upgrading, not in ``skip_room_ids``, has a design id, and its next design (the first whose
+    ``@UpgradeFromRoomDesignId`` is the room's design id, whatever the row order) has a real id and a gas or mineral
+    price strictly below that total. The other rooms keep their order. Nothing qualifies: ``(list(rooms), None)``.
+    The input list is never changed.
+    """
+    for index, room in enumerate(rooms):
+        design_id = room.get("@RoomDesignId")
+        if not design_id or room.get("@RoomStatus") == "Upgrading" or room.get("@RoomId") in skip_room_ids:
+            continue
+        design = next((d for d in room_designs if d.get("@RoomDesignId") == design_id), {})
+        room_type = design.get("@RoomType")
+        if not isinstance(room_type, str) or room_type.strip() not in LAB_ROOM_TYPES:
+            continue
+        upgrade = next((d for d in room_designs if d.get("@UpgradeFromRoomDesignId") == design_id), {})
+        if upgrade.get("@RoomDesignId") in ("", "0", None):
+            continue
+        if not _strictly_affordable(upgrade.get("@PriceString"), gas_total, mineral_total):
+            continue
+        return [room, *rooms[:index], *rooms[index + 1:]], "".join(design.get("@RoomName", ""))
+    return list(rooms), None
 
 
 def place_room_reply(response) -> dict:
@@ -476,6 +518,8 @@ class Client(object):
     boostGaugeRefused = False  # set on a boost errorCode 100 refusal: speedUpBoostGauge tries nothing more
     freeStarbuxRefused = False  # set on the AddStarbux2 "An error occurred." refusal: no more free-starbux grabs
     upgradeShipReply = None  # the sanitized summary of the last UpgradeShip reply
+    # Set by upgradeResearches on a lab-upgrade refusal (reset at its start); read and cleared by upgradeRooms.
+    labUpgradeRequired = False
     training_journal = None  # where manageTraining journals (None: an in-memory journal for the run)
     training_account_alias = "legacy"  # the account alias manageTraining's journal events carry
     info = {"@Name": ""}
@@ -2323,11 +2367,12 @@ class Client(object):
         ship upgrade, unless research alone fills the slots or no line offers a course; when it fails, the level-0
         rule applies. A line with a course in progress is skipped. Every start keeps the strict gas < gasTotal rule
         (RS1, pinned) with the gas already spent this step deducted; resources are collected once before the first
-        start and then only between starts, never after the last. A lab-upgrade refusal uses no slot and moves on to
-        the next line. Any other refusal after a start stops research for this run and returns True (the reply may be
-        the full pool, too little gas or a failed request); a refusal of the first attempt returns False. Never spends
-        starbux.
+        start and then only between starts, never after the last. A lab-upgrade refusal uses no slot, moves on to
+        the next line and asks upgradeRooms to try the lab first (labUpgradeRequired). Any other refusal after a start
+        stops research for this run and returns True (the reply may be the full pool, too little gas or a failed
+        request); a refusal of the first attempt returns False. Never spends starbux.
         """
+        self.labUpgradeRequired = False
         self.listAllResearches()
         self.listAllResearchDesigns2()
 
@@ -2362,6 +2407,7 @@ class Client(object):
                     logging.info(f"[{self.info['@Name']}] Beginning research for {design.get('@ResearchName', '')}")
                     started, spent, collected = started + 1, spent + cost, False
                 elif res == "LAB_UPGRADE_REQUIRED":
+                    self.labUpgradeRequired = True
                     continue
                 elif started:
                     logging.info(f"[{self.info['@Name']}] Research start refused after {started} start(s); stopping "
@@ -2632,6 +2678,16 @@ class Client(object):
         return r
 
     def upgradeRooms(self):
+        """Upgrade affordable rooms in ship order, pass after pass, until a blocker or a pass that requests nothing.
+
+        When the last upgradeResearches met a lab-upgrade refusal (labUpgradeRequired, cleared here on every call),
+        each pass first tries the lab room whose next upgrade costs strictly less than the gas or mineral total
+        (_lab_first_order); the rest keep ship order and the same rules. Resources are collected once first, since
+        research does not collect after its last start. A collect that makes such a lab affordable mid-pass starts a
+        new pass, unless the lab was already put first in this one. A lab refused for a hull upgrade the run does not
+        make sends room work back to ship order, which then stops at the lab as that blocker always did.
+        """
+        lab_first, self.labUpgradeRequired = self.labUpgradeRequired, False
         try:
             if not hasattr(self, "roomDesigns"):
                 self.listRoomDesigns2()
@@ -2643,11 +2699,15 @@ class Client(object):
                 if raw_rd is None or not isinstance(raw_rd, dict) or "errorMessage" in str(raw_rd):
                     return False
                 return True
+            if lab_first:
+                self.collectAllResources()  # price the lab on fresh totals: research spent gas without collecting
 
             # Pass after pass until a pass requests nothing: an upgrade's collection can fund another. Each room is
             # requested at most once per run, so a rejected upgrade is never resent and the loop always ends.
             requested_rooms: set = set()
             ship_upgrade_tried = False
+            hull_blocked_lab = None  # the lab refused for a hull upgrade the run did not make
+            lab_checked = False
             while True:
                 self.listUpgradingRooms()  # reads the ship into shipByUserId
                 shipByUserId = getattr(self, "shipByUserId", None)
@@ -2657,10 +2717,27 @@ class Client(object):
 
                 requested_this_pass = False
                 restart_scan = False
-                for room in _extract_collection(shipByUserId, "Room"):
+                rooms = _extract_collection(shipByUserId, "Room")
+                lab_moved = False
+                if lab_first:
+                    rooms, lab_name = _lab_first_order(rooms, room_designs, self.gasTotal, self.mineralTotal,
+                                                       requested_rooms)
+                    lab_moved = lab_name is not None
+                    if lab_name:
+                        logging.info(f'[{self.info["@Name"]}] Research needs a lab upgrade: trying {lab_name} first.')
+                    elif not lab_moved and not lab_checked:
+                        logging.info(f'[{self.info["@Name"]}] No lab room can upgrade now; rooms keep ship order.')
+                    lab_checked = True
+                lab_room_id = rooms[0].get("@RoomId") if lab_moved else None
+                for room in rooms:
                     if restart_scan:
                         break
                     roomId = room.get("@RoomId")
+                    if hull_blocked_lab is not None and roomId == hull_blocked_lab:
+                        # Ship order reaches the lab: its hull refusal stops room work here, as it always did.
+                        logging.info(f'[{self.info["@Name"]}] Blocker encountered: {SHIP_UPGRADE_REQUIRED}')
+                        self.max_room_upgrades = True
+                        return True
                     roomStatus = room.get("@RoomStatus")
                     roomDesignId = room.get("@RoomDesignId")
                     roomName = ""
@@ -2709,12 +2786,26 @@ class Client(object):
                                         requested_rooms.clear()  # rooms refused at the old hull level may now upgrade
                                         restart_scan = True
                                         break
+                                if blocker == SHIP_UPGRADE_REQUIRED and roomId == lab_room_id:
+                                    # No hull upgrade this run: back to ship order, so the rooms ahead of the lab
+                                    # are still tried before its refusal stops room work.
+                                    logging.info(f'[{self.info["@Name"]}] The lab needs a ship upgrade first; rooms '
+                                                 'keep ship order.')
+                                    lab_first, hull_blocked_lab, restart_scan = False, roomId, True
+                                    break
                                 if blocker:
                                     logging.info(f'[{self.info["@Name"]}] Blocker encountered: {blocker}')
                                     self.max_room_upgrades = True
                                     return True
                                 self.collectAllResources()
                                 requested_this_pass = True
+                                if lab_first and not lab_moved:
+                                    # A collect that makes the lab affordable starts a new pass, which tries it first.
+                                    lab_name = _lab_first_order(rooms, room_designs, self.gasTotal,
+                                                                self.mineralTotal, requested_rooms)[1]
+                                    restart_scan = lab_name is not None
+                                    if restart_scan:
+                                        break
 
                 if restart_scan:
                     continue
