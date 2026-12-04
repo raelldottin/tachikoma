@@ -41,6 +41,7 @@ RUN_MAIN_STEPS = (
     "upgradeResearches",
     "upgradeRooms",
     "collectDailyReward",
+    "buyDropshipMineralCrew",
     "collectAvailableMarkers",
     "collectMiningDronesWithTravel",
     "listActiveMarketplaceMessages",

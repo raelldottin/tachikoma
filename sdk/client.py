@@ -28,6 +28,7 @@ from .redaction import redact_secrets, safe_log_message  # noqa: F401
 from .execution.training import run_training
 from .training.parse import parse_research_family_levels, research_course
 from .boost import plan_boost_gauge
+from .dropship import BOX as BOX_REWARD, COMMON_CREW as COMMON_CREW_REWARD, Skip as DropshipSkip, plan_mineral_crew, reward_taken
 from .construction import (
     advanced_engineering_level,
     construction_capacity,
@@ -1901,7 +1902,9 @@ class Client(object):
             if isinstance(live_ops, dict) and "@DailyRewardArgument" in live_ops:
                 self.dailyRewardArgument = live_ops["@DailyRewardArgument"]
 
-            if self.info.get("@DailyRewardStatus") == "1":
+            # @DailyRewardStatus is a bit mask (sdk/dropship.py): the box is taken when its bit is set, whatever else
+            # (the dropship crew, a cargo slot) was taken too.
+            if reward_taken(self.info.get("@DailyRewardStatus"), BOX_REWARD):
                 logging.info(
                     f"[{self.info.get('@Name', '')}] Daily reward already collected today."
                 )
@@ -1938,6 +1941,49 @@ class Client(object):
             return False
         except Exception as e:
             logging.error(f"collectDailyReward failed: {redact_secrets(str(e))}")
+            return False
+
+    def buyDropshipMineralCrew(self):
+        """Buy today's dropship crew for minerals (LiveOps@CommonCrewId), never the starbux hero crew.
+
+        sdk/dropship.py decides: a crew on sale, not bought today (the CommonCrew bit of @DailyRewardStatus), a known
+        whole @MineralCost with no gas price, and strictly more minerals than that. No purchase is sent otherwise.
+        The character designs (the price) are read only for a crew on sale and not yet bought, and only when not
+        already loaded; upgradeCharacters reuses them. Returns True when nothing needed buying or the purchase
+        succeeded, False when the server refused it or the step failed.
+        """
+        name = self.info.get("@Name", "")
+        try:
+            live_ops = (getattr(self, "todayLiveOps", None) or {}).get("LiveOpsService", {}).get(
+                "GetTodayLiveOps", {}).get("LiveOps", {})
+            crew_id = live_ops.get("@CommonCrewId") if isinstance(live_ops, dict) else None
+            design = None
+            status = self.info.get("@DailyRewardStatus")
+            # The price is on the crew's design: read the designs only for a crew on sale and not yet bought today.
+            if crew_id not in (None, "", "0") and reward_taken(status, COMMON_CREW_REWARD) is False:
+                if not getattr(self, "allCharacterDesigns", None):
+                    self.listAllCharacterDesigns2()
+                designs = _extract_collection(getattr(self, "allCharacterDesigns", {}), "CharacterDesign")
+                design = next((d for d in designs if d.get("@CharacterDesignId") == crew_id), None)
+            decision = plan_mineral_crew(crew_id, design, status, self.mineralTotal)
+            if isinstance(decision, DropshipSkip):
+                logging.info(f"[{name}] Dropship crew not bought: {decision.reason}.")
+                return True
+            if not self.user.isAuthorized:
+                return False
+            url = (f"{self.baseUrl}/UserService/CollectDailyReward2?dailyRewardStatus=CommonCrew"
+                   f"&argument={decision.crew_design_id}&accessToken={self.accessToken}")
+            r = self.request(url, "POST")
+            if not r or "errorMessage" in r.text:
+                logging.warning(f"[{name}] The dropship crew was not bought: the server refused the request.")
+                return False
+            flags = int(self.info.get("@DailyRewardStatus", "0"))
+            self.info["@DailyRewardStatus"] = str(flags | COMMON_CREW_REWARD)
+            self.mineralTotal = str(int(self.mineralTotal) - decision.mineral_cost)
+            logging.info(f"[{name}] Bought {decision.name} from the dropship for {decision.mineral_cost} minerals.")
+            return True
+        except Exception as e:
+            logging.error(f"buyDropshipMineralCrew failed: {redact_secrets(str(e))}")
             return False
 
     def collectMiningDrone(self, starSystemMarkerId):

@@ -487,6 +487,15 @@
       "tests": []
     },
     {
+      "name": "buyDropshipMineralCrew",
+      "pillar": "B",
+      "kind": "mutating",
+      "evidence": "mocked-test",
+      "tests": [
+        "tests/test_dropship_crew.py"
+      ]
+    },
+    {
       "name": "collectDailyReward",
       "pillar": "B",
       "kind": "mutating",

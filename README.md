@@ -97,6 +97,16 @@ After `upgradeRooms`, the daily run spends the boost gauge on at most one item t
 
 `Client.speedUpBoostGauge` tries the candidates in that order and stops after the first success. A refused or failed call, such as one with an empty gauge, moves on to the next candidate. The one exception is the server's errorCode 100 refusal, "Boost amount has to be at least 5 minutes.": it is about the gauge itself, so no other candidate is tried for the rest of the run. A failed boost never fails the daily run, and the bot never spends starbux on a speedup.
 
+### Dropship crew
+
+After the daily reward, the daily run buys the crew the dropship sells for minerals that day (`LiveOps@CommonCrewId`), at most once a day. It never buys the hero crew sold for starbux. `sdk/dropship.py` decides, and nothing is sent unless:
+
+- a crew is on sale, and the CommonCrew bit (2) of `User@DailyRewardStatus` is not set; that value is a bit mask (Box 1, CommonCrew 2, HeroCrew 4, then the cargo slots);
+- the crew's `CharacterDesign@MineralCost` is a whole positive number and it has no gas price, since an unknown price is never treated as free;
+- the account holds strictly more minerals than that price.
+
+The purchase is `UserService/CollectDailyReward2?dailyRewardStatus=CommonCrew&argument=<CommonCrewId>`. The argument is assumed to be the crew id: no live capture of this purchase exists yet, and a wrong argument is refused without spending anything. A refusal is logged and never fails the run. The daily reward step reads the same bit mask, so the box counts as collected whenever its bit is set, even after the crew was bought.
+
 ### Expected refusals
 
 Four known server refusals are logged at INFO, not ERROR, each with one line showing the login values `@DailyRewardStatus`, `@FreeStarbuxReceivedToday` and `@BoostAmount` (values only): `CollectDailyReward2` "You already collected this reward." (counted as collected), the boost errorCode 100 refusal above, `AddStarbux2` "An error occurred." (no re-login, and no more free-starbux grabs that run), and `CollectMarker2` "You must be at this star system to collect your marker." (see below). The boost refusal needs errorCode 100 as well as its endpoint and exact text; the other three are matched by endpoint and exact text, with any errorCode or none. Every other errorMessage is still logged at ERROR. A daily-reward reply whose text merely contains "You already collected this reward" still counts as collected; any other daily-reward error fails the run instead of being logged as collected.

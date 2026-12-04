@@ -2466,6 +2466,12 @@ def main():
                 runtime_failed = True
 
             try:
+                client.buyDropshipMineralCrew()
+            except Exception as e:
+                logging.error(f"buyDropshipMineralCrew failed: {redact_secrets(str(e))}")
+                # the dropship crew purchase is not fatal
+
+            try:
                 client.collectAvailableMarkers()
             except Exception as e:
                 logging.error(f"collectAvailableMarkers failed: {redact_secrets(str(e))}")

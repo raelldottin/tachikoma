@@ -123,7 +123,8 @@ KNOWN_DEFECTS = {
 # Client methods run.main() calls on the daily path, in run.py's order (run.py ~L1745-1876).
 DAILY_STEPS = (
     "heartbeat", "purchaseScorchedPodIfAffordable", "grabFlyingStarbux", "collectTaskReward", "getCrewInfo",
-    "upgradeResearches", "upgradeRooms", "speedUpBoostGauge", "collectDailyReward", "collectAvailableMarkers",
+    "upgradeResearches", "upgradeRooms", "speedUpBoostGauge", "collectDailyReward", "buyDropshipMineralCrew",
+    "collectAvailableMarkers",
     "collectMiningDronesWithTravel", "listActiveMarketplaceMessages", "getMessages", "infoBux", "manageTraining",
     "analyzeShipLayout", "getResourceTotals", "upgradeCharacters",
 )
@@ -452,6 +453,7 @@ EXPECTED_STEP_PATHS = {  # manageTraining is owned by EXPECTED_TRAINING_PATHS
     # One boost per run: the research upgradeResearches started wins over the upgrading rooms and the ship upgrade.
     "speedUpBoostGauge": ("POST /ResearchService/SpeedUpResearchUsingBoostGauge",),
     "collectDailyReward": ("POST /UserService/CollectDailyReward2",),
+    "buyDropshipMineralCrew": (),  # the default world's dropship sells no crew (no LiveOps@CommonCrewId)
     # galaxy-marker-location-and-travel-safety: only the account's markers (UserMarker joined to StarSystemMarker) at
     # the ship's star system are collected, so the step now reads the ship first and also collects drone 9001.
     "collectAvailableMarkers": ("GET /GalaxyService/ListStarSystemMarkersAndUserMarkers",
