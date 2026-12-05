@@ -2279,7 +2279,7 @@ class QaEvalTests(unittest.TestCase):
     def test_qa_runner_records_channels_by_source_digest(self):
         with tempfile.TemporaryDirectory() as workspace:
             os.makedirs(os.path.join(workspace, "sdk"))
-            scenario_dir = os.path.join(workspace, "automation", "benchmark", "training", "scenarios")
+            scenario_dir = os.path.join(workspace, "automation", "training", "scenarios")
             os.makedirs(scenario_dir)
             for name in ("a.json", "b.json", "notes.txt"):
                 write_json(os.path.join(scenario_dir, name), {})
@@ -2592,7 +2592,7 @@ class QaEvalTests(unittest.TestCase):
         if not os.path.exists(path):  # a mutant workspace copies only the config's copy paths, not the config
             self.skipTest("no automation/mutation/config.json in this tree (mutation workspace)")
         config = mutation.load_config(path)
-        for path in ("scripts/mutation.py", "scripts/training_benchmark.py", "automation/benchmark/training"):
+        for path in ("scripts/mutation.py", "scripts/training_benchmark.py", "automation/training"):
             self.assertIn(path, config.copy)
         self.assertLessEqual(set(config.copy), set(bench.QA_COPY_PATHS))
         mutation.validate_run("scripts/training_benchmark.py", ("tests.test_training_benchmark",),

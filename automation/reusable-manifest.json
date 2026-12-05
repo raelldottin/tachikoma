@@ -1,6 +1,20 @@
 {
   "version": 1,
-  "default_target": "/Users/raelldottin/Documents/Personal/repo-automation",
+  "runtime": {
+    "python": {
+      "dependencies": [
+        {
+          "distribution": "pydantic",
+          "import_name": "pydantic",
+          "minimum_major": 2,
+          "maximum_major_exclusive": 3
+        }
+      ]
+    }
+  },
+  "optional_components": {
+    "benchmark": "The effectiveness benchmark (automation/benchmark/), its tests, fixture and guide. The supervisor never imports it, and a benchmark run needs the owner's approval."
+  },
   "entries": [
     {
       "source": "automation/README.md",
@@ -11,12 +25,21 @@
       "template": false
     },
     {
+      "source": "automation/.gitignore",
+      "destination": "automation/.gitignore",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": true
+    },
+    {
       "source": "automation/benchmark",
       "destination": "automation/benchmark",
       "kind": "directory",
       "preserve_executable": false,
       "delete_stale": true,
-      "template": false
+      "template": false,
+      "component": "benchmark"
     },
     {
       "source": "automation/context",
@@ -67,8 +90,40 @@
       "template": false
     },
     {
+      "source": "automation/vocabulary",
+      "destination": "automation/vocabulary",
+      "kind": "directory",
+      "preserve_executable": false,
+      "delete_stale": true,
+      "template": false
+    },
+    {
+      "source": "automation/ontology",
+      "destination": "automation/ontology",
+      "kind": "directory",
+      "preserve_executable": false,
+      "delete_stale": true,
+      "template": false
+    },
+    {
       "source": "automation/tests/test_harness.py",
       "destination": "automation/tests/test_harness.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false
+    },
+    {
+      "source": "automation/tests/test_schema_generation.py",
+      "destination": "automation/tests/test_schema_generation.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false
+    },
+    {
+      "source": "automation/tests/test_manual_proof_trust_boundary.py",
+      "destination": "automation/tests/test_manual_proof_trust_boundary.py",
       "kind": "file",
       "preserve_executable": false,
       "delete_stale": false,
@@ -80,11 +135,108 @@
       "kind": "file",
       "preserve_executable": false,
       "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/test_benchmark_lanes.py",
+      "destination": "automation/tests/test_benchmark_lanes.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/test_benchmark_lanes_core.py",
+      "destination": "automation/tests/test_benchmark_lanes_core.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/test_benchmark_strategies.py",
+      "destination": "automation/tests/test_benchmark_strategies.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/test_benchmark_judge.py",
+      "destination": "automation/tests/test_benchmark_judge.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/test_benchmark_jspace.py",
+      "destination": "automation/tests/test_benchmark_jspace.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/test_benchmark_probe.py",
+      "destination": "automation/tests/test_benchmark_probe.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/test_benchmark_trackr.py",
+      "destination": "automation/tests/test_benchmark_trackr.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "automation/tests/fake_ps.py",
+      "destination": "automation/tests/fake_ps.py",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false
+    },
+    {
+      "source": "automation/tests/fixtures/examples/example-slices.json",
+      "destination": "automation/tests/fixtures/examples/example-slices.json",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false
+    },
+    {
+      "source": "automation/tests/fixtures/examples/example-handoff.json",
+      "destination": "automation/tests/fixtures/examples/example-handoff.json",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
       "template": false
     },
     {
       "source": "automation/tests/fixtures/cmatrix.eval.json",
       "destination": "automation/tests/fixtures/cmatrix.eval.json",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "docs/workflows/boundroom.md",
+      "destination": "docs/workflows/boundroom.md",
       "kind": "file",
       "preserve_executable": false,
       "delete_stale": false,
@@ -104,6 +256,15 @@
       "kind": "file",
       "preserve_executable": false,
       "delete_stale": false,
+      "template": false,
+      "component": "benchmark"
+    },
+    {
+      "source": "Tools/boundroom-sync.sh",
+      "destination": "Tools/boundroom-sync.sh",
+      "kind": "file",
+      "preserve_executable": true,
+      "delete_stale": false,
       "template": false
     },
     {
@@ -117,6 +278,14 @@
     {
       "source": "THIRD-PARTY-NOTICES.md",
       "destination": "THIRD-PARTY-NOTICES.md",
+      "kind": "file",
+      "preserve_executable": false,
+      "delete_stale": false,
+      "template": false
+    },
+    {
+      "source": "COPYING",
+      "destination": "automation/COPYING",
       "kind": "file",
       "preserve_executable": false,
       "delete_stale": false,

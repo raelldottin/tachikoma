@@ -214,7 +214,7 @@ class DependencyLockTests(unittest.TestCase):
         self.assertEqual(project["name"], ROOT_PACKAGE)
         self.assertEqual(project["version"], "0.0.0")
         self.assertEqual(project["requires-python"], ">=3.11")
-        self.assertEqual(self.pyproject["dependency-groups"], {CI_GROUP: ["ruff==0.15.5", "PyYAML==6.0.3"]})
+        self.assertEqual(self.pyproject["dependency-groups"], {CI_GROUP: ["ruff==0.15.5", "PyYAML==6.0.3", "pydantic==2.14.4"]})
         self.assertEqual(self.pyproject["tool"]["uv"]["required-version"], ">=0.13.7,<0.14")
         self.assertEqual(self.pyproject["tool"]["ruff"]["target-version"], "py311")
         self.assertNotIn("build-system", self.pyproject)

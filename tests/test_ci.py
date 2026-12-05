@@ -1942,6 +1942,16 @@ class WorkflowPolicyTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 0 if field is None else 1, result.stderr)
 
+    def test_repository_job_runs_the_harness_and_adapter_tests(self):
+        steps = self.documents["automation-check.yml"]["jobs"]["repository"]["steps"]
+        modules = set()
+        for step in steps:
+            words = step.get("run", "").split()
+            if words[:3] == ["python", "-m", "unittest"]:
+                modules.update(words[3:])
+        self.assertIn("automation.tests.test_harness", modules)
+        self.assertIn("automation.tests.test_adapter", modules)
+
     def test_validation_does_not_call_live_game_or_request_secrets(self):
         for filename in ("blocking-ci.yml", "automation-check.yml", "python-tests.yml", "postmerge-ci.yml"):
             text = json.dumps(self.documents[filename])

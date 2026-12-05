@@ -80,6 +80,13 @@ class MakefileContractTests(unittest.TestCase):
                 self.assertIn(target, phony)
                 self.dry_run(target, f"PYTHON={sys.executable}")
 
+    def test_automation_check_runs_the_harness_and_adapter_tests(self):
+        recipe = self.dry_run("automation-check", f"PYTHON={sys.executable}")
+        command = recipe.split("-m unittest", 1)[-1].split()
+        self.assertIn("-m unittest", recipe)
+        self.assertIn("automation.tests.test_harness", command)
+        self.assertIn("automation.tests.test_adapter", command)
+
     def test_test_recipes_run_scripts_ci_from_a_removed_temporary_directory(self):
         for target, names in (("test", None), ("test-security", "tests.test_security")):
             with self.subTest(target=target):

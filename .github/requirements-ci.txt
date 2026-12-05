@@ -8,3 +8,6 @@ xmltodict
 # Keep CI tooling independent of a developer's environment.
 ruff==0.15.5
 PyYAML==6.0.3
+
+# Required by the Boundroom-synced automation harness (manifest runtime dependency).
+pydantic==2.14.4

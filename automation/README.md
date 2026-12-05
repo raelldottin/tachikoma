@@ -1,5 +1,7 @@
 # Automation Harness
 
+> **Current implementation and proposed target:** The JSON queue is the operational source of truth for this harness *today*. The new [control-plane specification](https://github.com/raelldottin/boundroom/blob/main/docs/architecture/control-plane.md) proposes Hermes Kanban as the canonical work-state layer **after** an explicitly reviewed adapter/cutover, with self-hosted Hindsight (bank-scoped retain/recall/reflect) for durable project knowledge and the generated Swarm Wiki for audit/navigation. Until that cutover is implemented, do not interpret the new architecture as a working Kanban, memory or wiki integration; the existing Swarm Wiki compiler still expects ByteRover source files, and requires an explicitly reviewed Hindsight adapter. The supervisor retains sole execution authority throughout. Agent-native delegation (a runner such as Claude Code launching its own sub-agents) is available today; supervisor-controlled delegation is proposed and not implemented.
+
 This directory holds the supervised slice-chaining harness.
 
 Its job is narrow:
@@ -16,6 +18,10 @@ Policy in one sentence:
 
 - A run may recommend the next slice, but only the supervisor may continue, and only into a pre-classified adjacent slice that passes scope, validation, and diff-budget gates.
 
+## License
+
+These files are part of Boundroom, which is under the GNU General Public License, version 2 only (`GPL-2.0-only`), Copyright (C) 2026 Raell Dottin, with ABSOLUTELY NO WARRANTY. The full text is `automation/COPYING` in a consumer repository and `COPYING` at the root of Boundroom. The license covers exactly the files listed in `automation/reusable-manifest.json`, including `Tools/boundroom-sync.sh` and `docs/workflows/`. It does not cover the consumer's own files, such as its queue, handoffs and proofs. Third-party attributions are in `THIRD-PARTY-NOTICES.md`.
+
 ## Ownership
 
 - `automation/queue/slices.json` is the source of truth for queued work and slice status.
@@ -23,14 +29,17 @@ Policy in one sentence:
 - `automation/prompts/` stores the tracked prompt fragments for slice runs and manual review runs.
 - `automation/context/build_context.py` builds the bounded context bundle for one slice.
 - `automation/supervisor/` owns queue selection, schema validation, stop policy, and fresh-run launching.
-- `automation/schemas/` owns the JSON contracts for queue and handoff files.
+- `automation/schemas/` owns the queue and handoff contracts: `models.py` is canonical, the `*.schema.json` files are generated from it.
+- `automation/vocabulary/` owns the vocabulary: `terms.json` defines every status, proof level, decision, reason code and exit code, and the proof ladder below is generated from it.
+- `automation/ontology/` owns the control-plane model: `model.json` declares its classes and properties, and `resolver.py` answers its relations (path containment, lane overlap, dependency closure and cycles, the proof ladder) for the supervisor, which imports it.
 - `automation/examples/` provides reference payloads without mutating the live queue.
 
 ## Prompt Package
 
 Each fresh run starts from a tracked three-part prompt package:
 
-- `automation/prompts/base.md`: the harness contract, ownership rules, validation bar, stop conditions, and anti-wandering guardrails
+- `automation/prompts/base.md`: the generic harness contract, validation bar, stop conditions, and anti-wandering guardrails
+- `automation/runner-rules.md` (optional, owned by the repository, never synced): the repository's own layering and ownership rules, added to every runner prompt
 - `automation/prompts/slice.md`: the current slice brief with injected queue metadata, allowed paths, diff budget, adjacent queued slices, previous handoff summary, and handoff starter shape
 - `automation/prompts/review.md`: the manual review prompt for inspecting why autonomous chaining stopped and what cleanup or approval is needed next
 
@@ -61,6 +70,24 @@ These fragments adapt concepts from the engineering and productivity skills of [
 10. The supervisor stops as soon as a stop condition is hit.
 
 When adjacent approved slices are already queued, a human does not need to press continue between them. The handoff may recommend the next queued slice, and the supervisor decides whether that continuation is allowed.
+
+## Contract Models
+
+`automation/schemas/models.py` is the single source of truth for the queue and handoff
+contracts. The supervisor validates every queue and handoff through those Pydantic
+models before the rest of the harness — which stays dict-based — sees the document.
+
+The `*.schema.json` files next to the models are **generated artifacts**, kept in the
+repository only so non-Python consumers can read the contract:
+
+```shell
+uv run python -m automation.schemas.generate          # regenerate after editing models.py
+uv run python -m automation.schemas.generate --check  # CI gate: fails on drift
+```
+
+Editing a `.schema.json` by hand is a mistake `--check` exists to catch. The harness
+therefore requires `pydantic>=2` at runtime; a repository that syncs the harness must
+add it to its own dependencies.
 
 ## Queue Model
 
@@ -128,6 +155,8 @@ The supervisor treats `done`, `blocked`, and `failed` differently:
 - compact queue metadata for dependencies and adjacent queued slices
 - a policy sentence that explains the supervisor model
 - a previous handoff summary when a dependency or nearby predecessor already left one
+- the execution constraints the run must respect: allowed paths, file budget, ownership
+  boundaries, the exact validations to run, and the proof and handoff it must produce
 - a handoff starter shape seeded with the current slice ID and required validations
 - maintained docs relevant to the slice domain and explicitly allowed docs
 
@@ -179,6 +208,8 @@ If the branch has no upstream, the push is rejected, credentials are unavailable
 
 Handoffs must use this exact proof vocabulary. The value in `proof_level` is the highest rung actually reached by the slice; it is not a product-completeness claim by itself.
 
+<!-- vocabulary:begin proof-level -->
+
 - `doc-only`: documentation, policy, or contract text changed without executable proof.
 - `domain-tested`: deterministic domain/unit tests or automation harness tests passed.
 - `build-tested`: the relevant app, package, target, or project compiled successfully.
@@ -187,6 +218,8 @@ Handoffs must use this exact proof vocabulary. The value in `proof_level` is the
 - `screenshot-verified`: screenshot or snapshot artifacts prove the relevant UI state.
 - `device-verified`: behavior was verified on physical device.
 - `testflight-verified`: behavior was verified from a TestFlight build.
+
+<!-- vocabulary:end proof-level -->
 
 Use `missing_proof_levels` for proof that still matters for the slice but has not been run. For example, a UI behavior covered only by domain tests might report `proof_level: "domain-tested"` with `missing_proof_levels: ["running-app-smoke", "flow-verified", "screenshot-verified"]`.
 
@@ -232,6 +265,14 @@ Replay is intentionally narrow:
 - only commands the handoff reported as passed are replayed
 - anything outside this allowlist remains handoff-reported only for now
 
+**Measured from the slice's base commit.** The runner commits its work before it hands off, so the working tree alone hides what a slice changed. `run_next` records HEAD before the agent starts, then:
+
+- replays `git diff --check` against that base commit (`git diff --check <base>`), which checks what the slice committed and what it left uncommitted;
+- adds the paths the slice's commits changed (`git diff --name-only <base> HEAD`, both sides of a rename) to the scope check and to the `max_files_changed` count, whether or not the handoff reported them;
+- fails the slice if HEAD no longer descends from the base commit, because a reset or rewrite hides which changes were the slice's.
+
+`evaluate_handoff.py` replays `git diff --check` against `--base-sha` in its worktree at `--head-sha` for the same reason. Untracked files are still outside `git diff --check`, as before.
+
 ## Validation Ownership Tiers
 
 Each required validation now has a small ownership tier so slice authors and reviewers can tell, at a glance, what the supervisor is expected to do with it.
@@ -249,6 +290,38 @@ Current practical examples:
 - `make test-domain DOMAIN=today` -> `run_report_only`
 
 The classifier is intentionally small. It exists to make ownership legible, not to classify every possible shell command exhaustively.
+
+## Historical Handoff Evaluation
+
+`automation/supervisor/evaluate_handoff.py` closes a slice whose implementation already landed, without launching another agent. It accepts only a handoff that reports `done`, and rejects a `blocked` or `failed` one with that status, as `run_next.py` does. It recomputes the changed files from `git diff base..head` itself, refuses any path outside the slice's `allowed_paths` as they stood at `--base-sha`, enforces `max_files_changed`, replays the supervisor-owned validations in a detached worktree at `--head-sha`, and owns the `queued` -> `done` transition.
+
+```bash
+python3 automation/supervisor/evaluate_handoff.py \
+  --slice-id <slice> \
+  --handoff automation/handoffs/<artifact>.json \
+  --base-sha <parent of the verified commit> \
+  --head-sha <the verified commit>
+```
+
+The SHA pair is a contract, not a knob:
+
+- `--base-sha` freezes the contract the work is judged against. Pass the parent of your own implementation commit, never the commit that amended the contract.
+- `--head-sha` is the commit at which every required validation was actually run green. `verified_commit_sha` in the handoff must equal it exactly.
+- `base..head` is the scope diff. It must contain that slice's work and nothing else.
+
+If the evaluator rejects, record the single rejection reason in the queue commit and mark the slice `blocked`. Do not retry with different SHAs until it accepts.
+
+### Blocked -> unblocker -> retry
+
+When a slice is blocked by a failure it does not own, the unblocker is queued as its own slice and the blocked slice names it in `recommended_unblocker`. After the unblocker closes:
+
+1. Flip the blocked slice back to `queued` and rewrite its `entry_condition` to record what cleared it, in a dedicated supervisor-owned commit.
+2. Re-run every required validation at the current `HEAD` and commit the retry handoff.
+3. Evaluate with `--head-sha` set to that retry commit and `--base-sha` set to its parent.
+
+Step 3 deliberately does not re-span the original implementation commit. Once an unblocker has landed, `base..head` over the original range also contains the unblocker's own proof artifacts, which are outside the blocked slice's `allowed_paths` — the evaluator would reject work that is not the candidate's. The historical scope review is not lost: it already ran and passed at the original range, and its result is recorded in the commit that marked the slice blocked. The retry re-proves the thing that was actually missing, which is the validation, at the only commit where it is true.
+
+A retry handoff still lists the real `files_touched` from the original implementation. The evaluator takes the file budget from `max(changed_in_scope, len(set(files_touched)))`, so the narrower diff cannot be used to slip past `max_files_changed`.
 
 ## Continuation Policy
 
@@ -365,16 +438,27 @@ Run the supervisor with the repo-owned default agent command:
 python3 automation/supervisor/run_next.py
 ```
 
-The live queue points `policy.agent_command_template` at `automation/supervisor/run_agent.sh`. That wrapper launches a fresh non-interactive agent process with the rendered prompt on stdin. In `auto` mode it selects Claude Code when the supervisor is already running inside a Claude Code process tree, otherwise it prefers Codex when `codex` is available and falls back to Claude Code when only `claude` is available. The prompt still requires the run to write the JSON handoff at the supervisor-provided handoff path.
+The live queue points `policy.agent_command_template` at `automation/supervisor/run_agent.sh`. That wrapper launches a fresh non-interactive agent process with the rendered prompt on stdin. The runner is the agent harness the invocation came from, one to one: in `auto` mode it is the nearest enclosing Codex, Claude Code or Hermes process. An explicit `BOUNDROOM_AGENT_RUNNER` that contradicts that harness is refused, and a headless invocation (CI, cron, a plain shell) has no harness to inherit from, so it must name a runner or the wrapper exits 78 rather than launch whichever CLI is installed. See `docs/workflows/boundroom.md` for the rules. The prompt still requires the run to write the JSON handoff at the supervisor-provided handoff path.
 
-Runner selection can be pinned with:
+A headless runner is chosen with:
 
 ```bash
-REPO_AUTOMATION_AGENT_RUNNER=claude python3 automation/supervisor/run_next.py
-REPO_AUTOMATION_AGENT_RUNNER=codex python3 automation/supervisor/run_next.py
+BOUNDROOM_AGENT_RUNNER=claude python3 automation/supervisor/run_next.py
+BOUNDROOM_AGENT_RUNNER=codex python3 automation/supervisor/run_next.py
+BOUNDROOM_AGENT_RUNNER=hermes python3 automation/supervisor/run_next.py
 ```
 
-Supported runner values are `auto`, `codex`, and `claude`. Codex runs with `--ask-for-approval never`, `workspace-write` sandboxing, and the prompt on stdin. Claude Code runs with `--print`, `--input-format text`, `--no-session-persistence`, `--permission-mode bypassPermissions`, `--add-dir <repo_root>`, and the prompt on stdin. Override executables with `REPO_AUTOMATION_CODEX_BIN` or `REPO_AUTOMATION_CLAUDE_BIN`; legacy `OWLORY_CODEX_BIN` is still accepted for Codex. Override the Claude permission mode with `REPO_AUTOMATION_CLAUDE_PERMISSION_MODE` when a consumer repository needs a stricter local policy.
+Supported runner values are `auto`, `codex`, `claude`, and `hermes`. Codex runs with `--ask-for-approval never`, `workspace-write` sandboxing, and the prompt on stdin. Claude Code runs with `--print`, `--input-format text`, `--no-session-persistence`, `--add-dir <repo_root>`, and the prompt on stdin. Under the supervisor, its permissions come from the runner profile (SPEC-008): `bounded` by default, which runs `--permission-mode dontAsk` with the slice's own allowlist, a sandbox and a $5 budget cap. Run without the supervisor, or with only `BOUNDROOM_CLAUDE_PERMISSION_MODE` set, it uses that mode, `bypassPermissions` by default. Hermes runs one-shot with `--ignore-rules` and `--in <repo_root>` in a throwaway `HERMES_HOME`, seeded with `automation/supervisor/hermes-benchmark.yaml`, and takes its provider and model from `HERMES_INFERENCE_PROVIDER` and `HERMES_INFERENCE_MODEL`. The wrapper sets `HERMES_SAFE_MODE=1` in the environment but does **not** pass `--safe-mode`: the flag also sets `HERMES_IGNORE_USER_CONFIG`, which would discard that config profile and fall back to Hermes' built-in defaults. So plugins, MCP servers, webhooks and shell hooks are off, `AGENTS.md`/memory injection is off, and the deployed operating posture is kept. The wrapper also exports `TERMINAL_CWD=<repo_root>`, because `--in` only moves the process: the terminal, file and code_execution tools resolve their own working directory and prefer `TERMINAL_CWD`, so without it a session edits files outside the checkout it was handed. The toolset is pinned to `terminal,file,code_execution,todo`; the default set also hands the model `delegate_task`, `memory` and `session_search`. The throwaway home carries no `.env`, so credentials must come from the environment. Set `BOUNDROOM_HERMES_USAGE_DIR` to collect a `*.usage.json` (which model and provider actually served the turn, and how many calls it took) and a `*.controls.json` (revision, config profile and hash, toolset) per agent session. Override executables with `BOUNDROOM_CODEX_BIN`, `BOUNDROOM_CLAUDE_BIN` or `BOUNDROOM_HERMES_BIN`. The old `OWLORY_CODEX_BIN` and `REPO_AUTOMATION_*` names were removed in v0.7.0: the wrapper refuses one that is still set while its `BOUNDROOM_*` name isn't. Override the Claude permission mode with `BOUNDROOM_CLAUDE_PERMISSION_MODE` when a consumer repository needs a stricter local policy.
+
+Runner selection exits, in short:
+
+- `BOUNDROOM_AGENT_RUNNER` unset or `auto` inside Hermes, Claude Code or Codex: the nearest enclosing harness runs the slice.
+- An explicit runner that names a different enclosing harness: refused, exit 78.
+- Headless (CI, cron, a plain shell) with the runner unset or `auto`: exit 78; an explicit runner is mandatory there.
+- Any value other than `auto`, `codex`, `claude` or `hermes`: exit 64.
+- Exception: `--sandbox-probe` always uses Hermes and skips runner selection, so none of the above applies to it.
+
+Hermes is the preferred orchestration engine for the proposed Kanban/Hindsight/Swarm Wiki control plane (proposed in raelldottin/boundroom#69 and raelldottin/boundroom#70). That is a direction, not current behavior: Hermes is **not** the supervisor's default runner, and Claude Code and Codex remain supported runners. Researcher, implementer, tester and reviewer are intended as logical responsibilities, not fixed assignments to a particular product. Agent-native delegation, where Claude Code launches its own sub-agents with its existing capabilities (the wrapper sets no tool restrictions for it), is possible today but is not supervisor-controlled delegation. Supervisor-controlled delegation, where the planned control plane explicitly manages assignments, permissions, execution budgets, dependencies and verification, is proposed, not implemented. As a future architectural requirement, not current behavior, native sub-agent activity must not bypass the supervisor's execution controls. Building supervisor-controlled delegation needs its own design, authorization and tests. The effectiveness benchmark is unaffected: `.github/workflows/effectiveness-benchmark.yml` sets `BOUNDROOM_AGENT_RUNNER: hermes` explicitly, and every lane session still runs as its own fresh Hermes process. See `docs/workflows/boundroom.md` for the full rules.
 
 Run the supervisor with an explicit override only when testing another compatible agent runner:
 

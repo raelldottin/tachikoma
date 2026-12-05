@@ -108,7 +108,7 @@ A training design record carries two sets of keys:
 
 ## Scenarios
 
-The files live in `automation/benchmark/training/scenarios/`. Every file's stem equals its `name`. The checked-in suite must meet four conditions:
+The files live in `automation/training/scenarios/`. Every file's stem equals its `name`. The checked-in suite must meet four conditions:
 
 - At least 7 days per scenario (an owner requirement).
 - Every required tag covered.
@@ -286,7 +286,7 @@ The trace digest of a seed is a sha256 of its call journal, simulator log and ti
 
 ## Gate and baseline
 
-`automation/benchmark/training/baseline.json` (schema version 2) holds four things:
+`automation/training/baseline.json` (schema version 2) holds four things:
 
 - The composite.
 - Each scenario's mean score and combined trace digest.
@@ -339,7 +339,7 @@ qa-eval runs `scripts/mutation.py`'s `run_mutants` over `sdk/training/planner.py
 
 The policy pins (`tests/test_training_benchmark_policy.py`) are deliberately not a channel. They compare tables literally, so every change to strategy data would count as "caught by the tests" whatever its behaviour.
 
-The per-mutant timeout (`--timeout`, default 300 s) is split evenly between the channels. The workspaces copy `sdk`, `tests`, `scripts/ci.py`, `scripts/mutation.py`, `scripts/training_benchmark.py` and `automation/benchmark/training`. The unmutated run must pass both channels.
+The per-mutant timeout (`--timeout`, default 300 s) is split evenly between the channels. The workspaces copy `sdk`, `tests`, `scripts/ci.py`, `scripts/mutation.py`, `scripts/training_benchmark.py` and `automation/training`. The unmutated run must pass both channels.
 
 Each mutant is classified as one of:
 
@@ -688,7 +688,7 @@ The gate passed: required scored 100.000000 (129 of 129 traces) and holdout 100.
 - **Cap overshoot** is reported, not gated (see [Oracles](#oracles)).
 - **A design-research boundary is invisible to the benchmark.** Every gated catalog design needs course 201 or 203 of its line (Fitness for gym designs, Education for academy designs), so a planner that demanded a higher course for a design's own research behaves identically here. The planner tests catch that mutant.
 - **The script's own mutation target** is not in `automation/mutation/config.json`, because `tests/test_mutation_harness.py` requires every target path to start with `sdk/`. Measure it with `make mutation TARGET=scripts/training_benchmark.py TESTS="tests.test_training_benchmark" JOBS=6`. The `copy` list already covers the script and the scenarios. The full run measured 90.4% (2426 mutants: 2188 killed, 4 timeouts, 234 survived). Re-running the 234 survivors against the final tests killed 49 more, which puts the score at 92.4%. The rest are mostly message strings, dataclass defaults and response envelope keys that `build_context` ignores.
-- **The reusable-manifest sync.** `automation/reusable-manifest.json` syncs `automation/benchmark` as a whole directory (with `delete_stale`) into the reusable repo-automation template, so the crew-training scenarios and baseline are exported with it. Excluding the path is an owner decision.
+- **The reusable-manifest sync.** The crew-training scenarios and baseline now live under `automation/training/`, outside the Boundroom-synced `automation/benchmark/` directory, so a sync does not delete them as stale benchmark files.
 
 ## Planner findings (report only)
 
