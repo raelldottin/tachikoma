@@ -27,7 +27,7 @@ jobs:
       - run: python scripts/ci.py repository
       - name: Validate GitHub Actions syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - run: python -m unittest automation.tests.test_harness
+      - run: python -m unittest automation.tests.test_harness automation.tests.test_adapter
 
   lint:
     name: Python lint ratchet
