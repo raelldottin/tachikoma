@@ -3,7 +3,7 @@
   "policy": {
     "consecutive_autonomous_limit": 2,
     "handoff_timeout_seconds": 1800,
-    "agent_command_template": "automation/supervisor/run_hermes.sh --repo-root {repo_root} --prompt-file {prompt_file} --context-file {context_file} --handoff-file {handoff_file} --slice-id {slice_id}",
+    "agent_command_template": "automation/supervisor/run_agent.sh --repo-root {repo_root} --prompt-file {prompt_file} --context-file {context_file} --handoff-file {handoff_file} --slice-id {slice_id}",
     "supervisor_owned_paths": [
       "automation/queue/slices.json",
       "automation/handoffs/"
@@ -42,7 +42,7 @@
       "priority": 15,
       "domain": "automation-harness",
       "allowed_paths": [
-        "automation/supervisor/run_hermes.sh",
+        "automation/supervisor/run_agent.sh",
         "automation/tests/",
         "automation/queue/slices.json",
         "docs/workflows/"
@@ -89,7 +89,7 @@
       "priority": 30,
       "domain": "automation-harness",
       "allowed_paths": [
-        "automation/supervisor/run_hermes.sh",
+        "automation/supervisor/run_agent.sh",
         "Makefile",
         "automation/queue/slices.json",
         "automation/schemas/handoff.schema.json",
@@ -2955,7 +2955,7 @@
         "tests/test_training_benchmark.py",
         "tests/test_training_planner.py",
         "tests/test_crew_plan.py",
-        "automation/benchmark/training/baseline.json",
+        "automation/training/baseline.json",
         "docs/baseline/training-benchmark.md"
       ],
       "required_validations": [

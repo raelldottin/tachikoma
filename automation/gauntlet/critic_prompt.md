@@ -70,7 +70,7 @@ Evaluate the provided changes against the 12 criteria in `automation/gauntlet/qu
 
 ## OUTPUT FORMAT REQUIREMENT
 
-Your response MUST be strictly valid JSON matching `automation/schemas/critic_review.schema.json`. Output strictly JSON with no surrounding text, markdown formatting, or preamble outside the JSON object.
+Your response MUST be strictly valid JSON matching `automation/gauntlet/critic_review.schema.json`. Output strictly JSON with no surrounding text, markdown formatting, or preamble outside the JSON object.
 
 ### Schema Properties:
 - `verdict`: String enum `["pass", "fail"]`

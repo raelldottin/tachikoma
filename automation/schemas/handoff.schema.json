@@ -1,7 +1,250 @@
 {
-  "title": "Automation Handoff",
-  "type": "object",
+  "$comment": "Generated from automation/schemas/models.py. Do not edit by hand.",
+  "$defs": {
+    "ContractStatusChange": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "minLength": 1,
+          "title": "Contract",
+          "type": "string"
+        },
+        "before": {
+          "minLength": 1,
+          "title": "Before",
+          "type": "string"
+        },
+        "after": {
+          "minLength": 1,
+          "title": "After",
+          "type": "string"
+        },
+        "proof": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Proof",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "before",
+        "after",
+        "proof"
+      ],
+      "title": "ContractStatusChange",
+      "type": "object"
+    },
+    "ProvidedProof": {
+      "description": "Manual-proof records stay open: which extra fields a proof carries is the\nproving repository's business, not this contract's.",
+      "properties": {
+        "proof_type": {
+          "minLength": 1,
+          "title": "Proof Type",
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "commit_sha": {
+          "minLength": 1,
+          "title": "Commit Sha",
+          "type": "string"
+        },
+        "created_at": {
+          "minLength": 1,
+          "title": "Created At",
+          "type": "string"
+        },
+        "slice_id": {
+          "minLength": 1,
+          "title": "Slice Id",
+          "type": "string"
+        },
+        "sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "proof_type",
+        "path",
+        "commit_sha",
+        "created_at",
+        "slice_id",
+        "sha256"
+      ],
+      "title": "ProvidedProof",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
+  "properties": {
+    "slice_id": {
+      "minLength": 1,
+      "title": "Slice Id",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "done",
+        "blocked",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "summary": {
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "files_touched": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Files Touched",
+      "type": "array"
+    },
+    "validations_passed": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Validations Passed",
+      "type": "array"
+    },
+    "validations_failed": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Validations Failed",
+      "type": "array"
+    },
+    "proof_level": {
+      "enum": [
+        "doc-only",
+        "domain-tested",
+        "build-tested",
+        "running-app-smoke",
+        "flow-verified",
+        "screenshot-verified",
+        "device-verified",
+        "testflight-verified"
+      ],
+      "title": "Proof Level",
+      "type": "string"
+    },
+    "missing_proof_levels": {
+      "items": {
+        "enum": [
+          "doc-only",
+          "domain-tested",
+          "build-tested",
+          "running-app-smoke",
+          "flow-verified",
+          "screenshot-verified",
+          "device-verified",
+          "testflight-verified"
+        ],
+        "type": "string"
+      },
+      "title": "Missing Proof Levels",
+      "type": "array"
+    },
+    "contract_status_changes": {
+      "items": {
+        "$ref": "#/$defs/ContractStatusChange"
+      },
+      "title": "Contract Status Changes",
+      "type": "array"
+    },
+    "residual_risks": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Residual Risks",
+      "type": "array"
+    },
+    "recommended_next_slice": {
+      "title": "Recommended Next Slice",
+      "type": "string"
+    },
+    "recommended_next_reason": {
+      "title": "Recommended Next Reason",
+      "type": "string"
+    },
+    "repo_clean_status": {
+      "enum": [
+        "clean",
+        "dirty",
+        "unknown"
+      ],
+      "title": "Repo Clean Status",
+      "type": "string"
+    },
+    "git_mirror_status": {
+      "enum": [
+        "mirrored",
+        "not-mirrored",
+        "not-relevant",
+        "not-checked"
+      ],
+      "title": "Git Mirror Status",
+      "type": "string"
+    },
+    "dirty_paths_outside_scope": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Dirty Paths Outside Scope",
+      "type": "array"
+    },
+    "timestamp": {
+      "minLength": 1,
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "open_questions": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Open Questions",
+      "type": "array"
+    },
+    "provided_proofs": {
+      "items": {
+        "$ref": "#/$defs/ProvidedProof"
+      },
+      "title": "Provided Proofs",
+      "type": "array"
+    },
+    "verified_commit_sha": {
+      "default": null,
+      "minLength": 1,
+      "title": "Verified Commit Sha",
+      "type": "string"
+    },
+    "lane_plan": {
+      "additionalProperties": true,
+      "default": null,
+      "description": "A lane plan (lane-plan.schema.json). Only run_lanes reads it; run_next ignores it.",
+      "title": "Lane Plan",
+      "type": "object"
+    }
+  },
   "required": [
     "slice_id",
     "status",
@@ -20,155 +263,6 @@
     "dirty_paths_outside_scope",
     "timestamp"
   ],
-  "properties": {
-    "slice_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "status": {
-      "type": "string",
-      "enum": [
-        "done",
-        "blocked",
-        "failed"
-      ]
-    },
-    "summary": {
-      "type": "string",
-      "minLength": 1
-    },
-    "files_touched": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "validations_passed": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "validations_failed": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "proof_level": {
-      "type": "string",
-      "enum": [
-        "doc-only",
-        "domain-tested",
-        "build-tested",
-        "running-app-smoke",
-        "flow-verified",
-        "screenshot-verified",
-        "device-verified",
-        "testflight-verified"
-      ]
-    },
-    "missing_proof_levels": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "enum": [
-          "doc-only",
-          "domain-tested",
-          "build-tested",
-          "running-app-smoke",
-          "flow-verified",
-          "screenshot-verified",
-          "device-verified",
-          "testflight-verified"
-        ]
-      }
-    },
-    "contract_status_changes": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "contract",
-          "before",
-          "after",
-          "proof"
-        ],
-        "properties": {
-          "contract": {
-            "type": "string",
-            "minLength": 1
-          },
-          "before": {
-            "type": "string",
-            "minLength": 1
-          },
-          "after": {
-            "type": "string",
-            "minLength": 1
-          },
-          "proof": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        }
-      }
-    },
-    "residual_risks": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "recommended_next_slice": {
-      "type": "string"
-    },
-    "recommended_next_reason": {
-      "type": "string"
-    },
-    "repo_clean_status": {
-      "type": "string",
-      "enum": [
-        "clean",
-        "dirty",
-        "unknown"
-      ]
-    },
-    "git_mirror_status": {
-      "type": "string",
-      "enum": [
-        "mirrored",
-        "not-mirrored",
-        "not-relevant",
-        "not-checked"
-      ]
-    },
-    "dirty_paths_outside_scope": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "timestamp": {
-      "type": "string",
-      "minLength": 1
-    },
-    "open_questions": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    }
-  }
+  "title": "Automation Handoff",
+  "type": "object"
 }

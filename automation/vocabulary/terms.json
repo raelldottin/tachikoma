@@ -1,0 +1,1301 @@
+{
+  "$comment": "Boundroom's controlled vocabulary (RA-ONT-001), the single source of its terms. Edit this file, then run `uv run python -m automation.vocabulary.generate` to regenerate the pages built from it; `--check` fails on drift. Shaped for SKOS: `--jsonld` exports it.",
+  "scheme": {
+    "id": "boundroom-vocabulary",
+    "prefLabel": "Boundroom vocabulary",
+    "definition": "Every status, proof level, decision, reason code and exit code Boundroom's supervisor emits or accepts, and the core concepts they describe.",
+    "base": "https://raelldottin.github.io/boundroom/vocabulary/"
+  },
+  "concepts": [
+    {
+      "id": "boundroom",
+      "prefLabel": "Boundroom",
+      "altLabel": [
+        "repo-automation"
+      ],
+      "definition": "Reusable supervised automation for bounded agent work: a slice-based supervisor harness of queue records, context building, prompt fragments, validation ownership, handoff schemas and stop rules that keep AI-assisted repository work scoped and reviewable.",
+      "broader": [],
+      "owner": "README.md"
+    },
+    {
+      "id": "supervisor",
+      "prefLabel": "supervisor",
+      "definition": "The deterministic program that selects, claims, launches and judges slices: `run_next.py`, or `run_lanes.py` for lanes. It is the only thing that starts a slice, and its gates, not a worker, decide whether a run continues.",
+      "broader": [],
+      "owner": "docs/reference/architecture.md#components"
+    },
+    {
+      "id": "queue",
+      "prefLabel": "queue",
+      "altLabel": [
+        "slice queue"
+      ],
+      "definition": "The repository's list of slices, `automation/queue/slices.json`, with its policy. It is the operational authority for what runs; a Kanban board may stand in for it through an overlay.",
+      "broader": [],
+      "owner": "automation/README.md#queue-model"
+    },
+    {
+      "id": "slice",
+      "prefLabel": "slice",
+      "altLabel": [
+        "slice record"
+      ],
+      "definition": "A small, pre-approved unit of work in the queue, with a stable `slice_id`, a priority, the paths it may change, the validations it must pass and a file budget.",
+      "broader": [],
+      "owner": "automation/README.md#queue-model"
+    },
+    {
+      "id": "run",
+      "prefLabel": "run",
+      "definition": "One invocation of `run_next.py` or `run_lanes.py`. It may judge several slices in turn, up to the autonomous limit, and stops at the first stop condition.",
+      "broader": [],
+      "owner": "docs/reference/exit-codes.md#automationsupervisorrun_nextpy"
+    },
+    {
+      "id": "autonomous-limit",
+      "prefLabel": "autonomous limit",
+      "altLabel": [
+        "consecutive_autonomous_limit",
+        "autonomous budget"
+      ],
+      "definition": "How many slices one run may start: `--autonomous-limit`, or the queue's `policy.consecutive_autonomous_limit`. It is a default a caller can override, not a ceiling. `--single-slice` is a limit of one.",
+      "broader": [
+        "run"
+      ],
+      "owner": "automation/README.md#continuation-policy"
+    },
+    {
+      "id": "run-lock",
+      "prefLabel": "run lock",
+      "definition": "The lock at `$XDG_STATE_HOME/boundroom/run.lock` that one supervised run holds, so a second run, or a queue write by `evaluate_handoff.py`, is refused while it lives.",
+      "broader": [
+        "run"
+      ],
+      "owner": "docs/reference/architecture.md#state-and-who-owns-it"
+    },
+    {
+      "id": "handoff",
+      "prefLabel": "handoff",
+      "altLabel": [
+        "handoff artifact"
+      ],
+      "definition": "The JSON file a session writes into `automation/handoffs/` at the end of a slice, matching `automation/schemas/handoff.schema.json`: the session's account of its work, which the supervisor checks against what it can see for itself.",
+      "broader": [],
+      "owner": "automation/README.md#handoff-model"
+    },
+    {
+      "id": "decision-report",
+      "prefLabel": "decision report",
+      "definition": "The JSON report the supervisor prints for each slice it judges: the decision, the queue status, the reason, the next slice and the evidence behind them.",
+      "broader": [],
+      "owner": "automation/README.md#decision-report"
+    },
+    {
+      "id": "failure-report",
+      "prefLabel": "failure report",
+      "definition": "The report printed instead of a decision report when a claimed slice fails under the supervisor. Its `reason` carries the failure reason, and its `queue_status` is `failed`, or `in_progress` if recording the failure failed too.",
+      "broader": [
+        "decision-report"
+      ],
+      "owner": "docs/reference/exit-codes.md#failure-reasons"
+    },
+    {
+      "id": "verdict",
+      "prefLabel": "verdict",
+      "definition": "What the supervisor records for a judged slice: a decision and the queue status it pairs with.",
+      "broader": [],
+      "owner": "docs/reference/exit-codes.md#decisions"
+    },
+    {
+      "id": "reason-code",
+      "prefLabel": "reason code",
+      "definition": "A stable snake_case code that says why something stopped or failed. Scripts branch on reason codes, never on message text.",
+      "broader": [],
+      "owner": "docs/reference/exit-codes.md"
+    },
+    {
+      "id": "exit-code",
+      "prefLabel": "exit code",
+      "definition": "The number a command exits with. Each command's table in the exit-code reference says what each code means for that command, and a code never gets a new meaning, even in a minor release.",
+      "broader": [],
+      "owner": "docs/reference/exit-codes.md"
+    },
+    {
+      "id": "context-bundle",
+      "prefLabel": "context bundle",
+      "definition": "The bounded inputs `build_context.py` packages for one slice run: the slice, nearby queue metadata, a previous handoff summary, the execution constraints, a handoff starter and the docs relevant to its domain.",
+      "broader": [],
+      "owner": "automation/README.md#context-bundle"
+    },
+    {
+      "id": "runner",
+      "prefLabel": "runner",
+      "altLabel": [
+        "agent command",
+        "agent runner"
+      ],
+      "definition": "The agent that does a slice's work in one session: Claude Code, Codex or Hermes, launched through the shipped agent command `run_agent.sh`.",
+      "broader": [],
+      "owner": "docs/workflows/boundroom.md#agent-runner-selection"
+    },
+    {
+      "id": "runner-profile",
+      "prefLabel": "runner profile",
+      "altLabel": [
+        "claude_profile"
+      ],
+      "definition": "The permissions a Claude Code runner gets for a slice: `parent`, `bounded`, `edits`, `unbounded` or `custom`, never above the configured ceiling.",
+      "broader": [
+        "runner"
+      ],
+      "owner": "docs/reference/settings.md"
+    },
+    {
+      "id": "allowed-paths",
+      "prefLabel": "allowed paths",
+      "altLabel": [
+        "allowed_paths",
+        "scope"
+      ],
+      "definition": "A slice's `allowed_paths`: repository-relative path prefixes the slice may change. A changed path outside them fails the slice.",
+      "broader": [
+        "slice"
+      ],
+      "owner": "automation/README.md#queue-model"
+    },
+    {
+      "id": "supervisor-owned-path",
+      "prefLabel": "supervisor-owned path",
+      "altLabel": [
+        "supervisor_owned_paths"
+      ],
+      "definition": "A path in the queue's `policy.supervisor_owned_paths`, such as the queue file and the handoff directory, that the supervisor administers. Its own writes there never fail a slice, but a slice's change to one is outside its scope, apart from its own handoff.",
+      "broader": [],
+      "owner": "automation/README.md#stop-conditions"
+    },
+    {
+      "id": "required-validation",
+      "prefLabel": "required validation",
+      "altLabel": [
+        "required_validations"
+      ],
+      "definition": "An exact command string in a slice's `required_validations` that the handoff must report as passed.",
+      "broader": [
+        "slice"
+      ],
+      "owner": "automation/README.md#queue-model"
+    },
+    {
+      "id": "validation-replay",
+      "prefLabel": "validation replay",
+      "altLabel": [
+        "supervisor validation replay"
+      ],
+      "definition": "The supervisor running a required validation again itself, for the commands on a small exact-match allowlist, instead of trusting the handoff's report.",
+      "broader": [
+        "required-validation"
+      ],
+      "owner": "automation/README.md#supervisor-validation-replay"
+    },
+    {
+      "id": "manual-proof",
+      "prefLabel": "manual proof",
+      "altLabel": [
+        "provided_proofs"
+      ],
+      "definition": "A proof file under `automation/proofs/<slice id>/` that a slice requires and the handoff names with its `sha256`, which the supervisor hashes and compares.",
+      "broader": [],
+      "owner": "docs/reference/run-lanes.md#proof-files-once-a-lane-lands"
+    },
+    {
+      "id": "entry-condition",
+      "prefLabel": "entry condition",
+      "altLabel": [
+        "entry_condition"
+      ],
+      "definition": "A blocked or deferred slice's `entry_condition`: the external fact or explicit decision that must become true before the slice may run.",
+      "broader": [
+        "slice"
+      ],
+      "owner": "automation/README.md#queue-model"
+    },
+    {
+      "id": "lane",
+      "prefLabel": "lane",
+      "altLabel": [
+        "lane worktree"
+      ],
+      "definition": "A slice run by `run_lanes.py` in its own Git worktree. Several lanes run at once when the queue's `policy.max_lanes` allows it.",
+      "broader": [],
+      "owner": "docs/reference/run-lanes.md"
+    },
+    {
+      "id": "attempt",
+      "prefLabel": "attempt",
+      "altLabel": [
+        "attempt record",
+        "lane attempt record"
+      ],
+      "definition": "One try at running a slice in a lane, recorded in a lane attempt record in the lane root, with its stage, worktree and branch. An open record is what `--reconcile` and `--recover` resolve.",
+      "broader": [
+        "lane"
+      ],
+      "owner": "docs/reference/run-lanes.md#recovering-from-an-interrupted-run"
+    },
+    {
+      "id": "integration",
+      "prefLabel": "integration",
+      "definition": "Landing a lane's `done` slice on the repository's branch: a fast-forward, or a merge commit of `run_lanes`'s own after the queue's `integration_validations` pass at it.",
+      "broader": [
+        "lane"
+      ],
+      "owner": "docs/reference/run-lanes.md#what-a-lane-does"
+    },
+    {
+      "id": "checkpoint",
+      "prefLabel": "checkpoint",
+      "altLabel": [
+        "checkpoint ref"
+      ],
+      "definition": "A ref, `refs/boundroom/checkpoints/<run_id>/<slice_id>`, that keeps the commits of a lane that didn't land, so its worktree can be removed without losing work.",
+      "broader": [
+        "lane"
+      ],
+      "owner": "docs/reference/run-lanes.md#checkpoints"
+    },
+    {
+      "id": "delegation",
+      "prefLabel": "delegation",
+      "altLabel": [
+        "supervisor-controlled delegation"
+      ],
+      "definition": "A slice's opt-in `delegation` field, which lets its runner hand `run_lanes` a lane plan instead of doing the work itself. This is supervisor-controlled delegation, with the JSON queue only.",
+      "broader": [
+        "slice"
+      ],
+      "owner": "docs/reference/run-lanes.md#lane-plans-delegation-inside-a-slice"
+    },
+    {
+      "id": "lane-plan",
+      "prefLabel": "lane plan",
+      "altLabel": [
+        "lane_plan"
+      ],
+      "definition": "The plan a delegating slice's runner hands `run_lanes` in its handoff's `lane_plan`: child lanes, their objectives, paths, dependencies and validations, checked against `lane-plan.schema.json`.",
+      "broader": [
+        "delegation"
+      ],
+      "owner": "docs/reference/run-lanes.md#lane-plans-delegation-inside-a-slice"
+    },
+    {
+      "id": "child-lane",
+      "prefLabel": "child lane",
+      "altLabel": [
+        "child"
+      ],
+      "definition": "One part of a lane plan, run in a lane of its own and judged by the same gates as a slice, before the parent slice is judged as one.",
+      "broader": [
+        "lane",
+        "lane-plan"
+      ],
+      "owner": "docs/reference/run-lanes.md#lane-plans-delegation-inside-a-slice"
+    },
+    {
+      "id": "operator-status",
+      "prefLabel": "operator status",
+      "definition": "The read-only report `operator_status.py` prints of what the supervisor would do next: the next slice, refusals, the sync pin and provenance. It writes nothing.",
+      "broader": [],
+      "owner": "docs/workflows/boundroom.md#operator-status"
+    },
+    {
+      "id": "consumer",
+      "prefLabel": "consumer",
+      "altLabel": [
+        "consumer repository"
+      ],
+      "definition": "A repository that receives Boundroom by syncing a released copy into itself through a reviewed pull request.",
+      "broader": [],
+      "owner": "docs/workflows/boundroom.md#consumer-repository-contract"
+    },
+    {
+      "id": "sync",
+      "prefLabel": "sync",
+      "altLabel": [
+        "Tools/repo-automation-sync.sh"
+      ],
+      "definition": "Copying Boundroom's manifest-owned files into a consumer from a released tag or a pinned commit with `Tools/boundroom-sync.sh`, whose result lands through a pull request.",
+      "broader": [
+        "consumer"
+      ],
+      "owner": "docs/workflows/boundroom.md#sync-contract"
+    },
+    {
+      "id": "sync-pin",
+      "prefLabel": "sync pin",
+      "altLabel": [
+        "automation/repo-automation.lock",
+        "lock"
+      ],
+      "definition": "The consumer's lock, `automation/boundroom.lock`, whose `commit` names the Boundroom commit its synced copy came from. The consumer owns it; the sync tool never writes it.",
+      "broader": [
+        "sync"
+      ],
+      "owner": "docs/reference/architecture.md#state-and-who-owns-it"
+    },
+    {
+      "id": "setting-variable",
+      "prefLabel": "BOUNDROOM_* variable",
+      "altLabel": [
+        "REPO_AUTOMATION_* variable",
+        "OWLORY_* variable"
+      ],
+      "definition": "An environment variable that sets a Boundroom setting. The `REPO_AUTOMATION_*` names from before 0.3.0 and `OWLORY_CODEX_BIN` were removed in v0.7.0: a run refuses one that is still set while its `BOUNDROOM_*` name is unset.",
+      "broader": [],
+      "owner": "docs/reference/compatibility.md#removed"
+    },
+    {
+      "id": "slice-status",
+      "prefLabel": "slice status",
+      "altLabel": [
+        "queue status"
+      ],
+      "definition": "A slice's `status` in the queue, which the supervisor moves as it claims and judges the slice.",
+      "broader": [
+        "slice"
+      ],
+      "owner": "automation/README.md#queue-model"
+    },
+    {
+      "id": "slice-status/queued",
+      "prefLabel": "queued",
+      "definition": "Waiting to run. Only `queued` slices are candidates, and the supervisor selects the highest-priority one whose dependencies are `done`.",
+      "broader": [
+        "slice-status"
+      ],
+      "notation": "queued"
+    },
+    {
+      "id": "slice-status/in_progress",
+      "prefLabel": "in_progress",
+      "definition": "Claimed: the supervisor marks the slice `in_progress` before it launches the session. The queue may have at most one, except while `run_lanes` runs several lanes.",
+      "broader": [
+        "slice-status"
+      ],
+      "notation": "in_progress"
+    },
+    {
+      "id": "slice-status/blocked",
+      "prefLabel": "blocked",
+      "definition": "Parked behind external input, or the handoff reported `blocked`. It names an `entry_condition`, and may name a `recommended_unblocker`.",
+      "broader": [
+        "slice-status"
+      ],
+      "notation": "blocked"
+    },
+    {
+      "id": "slice-status/deferred",
+      "prefLabel": "deferred",
+      "definition": "Parked until an external fact or explicit decision, its `entry_condition`, becomes true.",
+      "broader": [
+        "slice-status"
+      ],
+      "notation": "deferred"
+    },
+    {
+      "id": "slice-status/done",
+      "prefLabel": "done",
+      "definition": "Passed the supervisor's checks. A slice that depends on it may run.",
+      "broader": [
+        "slice-status"
+      ],
+      "notation": "done"
+    },
+    {
+      "id": "slice-status/failed",
+      "prefLabel": "failed",
+      "definition": "The handoff reported `failed`, the supervisor rejected it, or the slice failed under the supervisor.",
+      "broader": [
+        "slice-status"
+      ],
+      "notation": "failed"
+    },
+    {
+      "id": "handoff-status",
+      "prefLabel": "handoff status",
+      "definition": "The `status` a handoff reports for its slice. The supervisor treats each differently.",
+      "broader": [
+        "handoff"
+      ],
+      "owner": "automation/README.md#handoff-model"
+    },
+    {
+      "id": "handoff-status/done",
+      "prefLabel": "done",
+      "definition": "The session says the work is finished. It can allow continuation, but only after all policy checks pass.",
+      "broader": [
+        "handoff-status"
+      ],
+      "notation": "done"
+    },
+    {
+      "id": "handoff-status/blocked",
+      "prefLabel": "blocked",
+      "definition": "The session couldn't finish for a reason it doesn't own. It always stops chaining.",
+      "broader": [
+        "handoff-status"
+      ],
+      "notation": "blocked"
+    },
+    {
+      "id": "handoff-status/failed",
+      "prefLabel": "failed",
+      "definition": "The session failed. It always stops chaining.",
+      "broader": [
+        "handoff-status"
+      ],
+      "notation": "failed"
+    },
+    {
+      "id": "repo-clean-status",
+      "prefLabel": "repository clean status",
+      "altLabel": [
+        "repo_clean_status"
+      ],
+      "definition": "A handoff's `repo_clean_status`: whether the repository was clean at handoff time.",
+      "broader": [
+        "handoff"
+      ],
+      "owner": "automation/README.md#handoff-quality"
+    },
+    {
+      "id": "repo-clean-status/clean",
+      "prefLabel": "clean",
+      "definition": "The repository had no uncommitted changes at handoff time.",
+      "broader": [
+        "repo-clean-status"
+      ],
+      "notation": "clean"
+    },
+    {
+      "id": "repo-clean-status/dirty",
+      "prefLabel": "dirty",
+      "definition": "The repository had uncommitted changes at handoff time.",
+      "broader": [
+        "repo-clean-status"
+      ],
+      "notation": "dirty"
+    },
+    {
+      "id": "repo-clean-status/unknown",
+      "prefLabel": "unknown",
+      "definition": "The session couldn't tell whether the repository was clean.",
+      "broader": [
+        "repo-clean-status"
+      ],
+      "notation": "unknown"
+    },
+    {
+      "id": "git-mirror-status",
+      "prefLabel": "Git mirror status",
+      "altLabel": [
+        "git_mirror_status"
+      ],
+      "definition": "A handoff's `git_mirror_status`: whether the branch was mirrored to its GitHub upstream at handoff time.",
+      "broader": [
+        "handoff"
+      ],
+      "owner": "automation/README.md#handoff-evidence-fields"
+    },
+    {
+      "id": "git-mirror-status/mirrored",
+      "prefLabel": "mirrored",
+      "definition": "The current local branch is even with its upstream after all changes have been committed and pushed to GitHub.",
+      "broader": [
+        "git-mirror-status"
+      ],
+      "notation": "mirrored"
+    },
+    {
+      "id": "git-mirror-status/not-mirrored",
+      "prefLabel": "not-mirrored",
+      "definition": "The branch isn't even with its upstream.",
+      "broader": [
+        "git-mirror-status"
+      ],
+      "notation": "not-mirrored"
+    },
+    {
+      "id": "git-mirror-status/not-relevant",
+      "prefLabel": "not-relevant",
+      "definition": "Mirroring doesn't apply to the work.",
+      "broader": [
+        "git-mirror-status"
+      ],
+      "notation": "not-relevant"
+    },
+    {
+      "id": "git-mirror-status/not-checked",
+      "prefLabel": "not-checked",
+      "definition": "Mirroring wasn't checked.",
+      "broader": [
+        "git-mirror-status"
+      ],
+      "notation": "not-checked"
+    },
+    {
+      "id": "proof-level",
+      "prefLabel": "proof level",
+      "altLabel": [
+        "proof_level",
+        "proof ladder"
+      ],
+      "definition": "A rung of the proof ladder, lowest first. A handoff's `proof_level` is the highest rung the slice actually reached; it is not a product-completeness claim by itself.",
+      "broader": [],
+      "owner": "automation/README.md#proof-level-ladder"
+    },
+    {
+      "id": "proof-level/doc-only",
+      "prefLabel": "doc-only",
+      "definition": "documentation, policy, or contract text changed without executable proof.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "doc-only"
+    },
+    {
+      "id": "proof-level/domain-tested",
+      "prefLabel": "domain-tested",
+      "definition": "deterministic domain/unit tests or automation harness tests passed.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "domain-tested"
+    },
+    {
+      "id": "proof-level/build-tested",
+      "prefLabel": "build-tested",
+      "definition": "the relevant app, package, target, or project compiled successfully.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "build-tested"
+    },
+    {
+      "id": "proof-level/running-app-smoke",
+      "prefLabel": "running-app-smoke",
+      "definition": "the app built, installed, launched, and produced a basic artifact such as a screenshot or log.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "running-app-smoke"
+    },
+    {
+      "id": "proof-level/flow-verified",
+      "prefLabel": "flow-verified",
+      "definition": "a concrete user flow was exercised end to end.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "flow-verified"
+    },
+    {
+      "id": "proof-level/screenshot-verified",
+      "prefLabel": "screenshot-verified",
+      "definition": "screenshot or snapshot artifacts prove the relevant UI state.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "screenshot-verified"
+    },
+    {
+      "id": "proof-level/device-verified",
+      "prefLabel": "device-verified",
+      "definition": "behavior was verified on physical device.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "device-verified"
+    },
+    {
+      "id": "proof-level/testflight-verified",
+      "prefLabel": "testflight-verified",
+      "definition": "behavior was verified from a TestFlight build.",
+      "broader": [
+        "proof-level"
+      ],
+      "notation": "testflight-verified"
+    },
+    {
+      "id": "decision",
+      "prefLabel": "decision",
+      "definition": "The `decision` in a decision report: what the supervisor decided for a judged slice, and whether the run goes on. Only `continue` lets the run go on to the next slice.",
+      "broader": [
+        "verdict"
+      ],
+      "owner": "docs/reference/exit-codes.md#decisions"
+    },
+    {
+      "id": "decision/continue",
+      "prefLabel": "continue",
+      "definition": "The slice passed, and the next eligible slice may start in this run.",
+      "broader": [
+        "decision"
+      ],
+      "notation": "continue",
+      "queueStatus": [
+        "slice-status/done"
+      ]
+    },
+    {
+      "id": "decision/stop",
+      "prefLabel": "stop",
+      "definition": "The slice passed, and no eligible slice remains.",
+      "broader": [
+        "decision"
+      ],
+      "notation": "stop",
+      "queueStatus": [
+        "slice-status/done"
+      ]
+    },
+    {
+      "id": "decision/stop_for_review",
+      "prefLabel": "stop_for_review",
+      "definition": "The slice passed, but policy refused to continue: the autonomous limit was reached, the handoff recommended a slice that isn't the next eligible one, or someone else changed the queue file while the slice ran in a way that changes what the run could start next (the report's `queue_edits.notes`, and its reason). A person reviews. A change that alters nothing the run could start is only noted.",
+      "broader": [
+        "decision"
+      ],
+      "notation": "stop_for_review",
+      "queueStatus": [
+        "slice-status/done"
+      ]
+    },
+    {
+      "id": "decision/stop_blocked",
+      "prefLabel": "stop_blocked",
+      "definition": "The handoff reported `blocked`.",
+      "broader": [
+        "decision"
+      ],
+      "notation": "stop_blocked",
+      "queueStatus": [
+        "slice-status/blocked"
+      ]
+    },
+    {
+      "id": "decision/stop_failed",
+      "prefLabel": "stop_failed",
+      "definition": "The handoff reported `failed`, or the supervisor rejected it: a required validation missing or failed, a replay that failed, a path outside scope, or too many files changed. A path outside scope is one outside the slice's `allowed_paths`, or any supervisor-owned path, even inside them, apart from the slice's own handoff and an uncommitted change to the queue file that leaves what the slice's verdict depends on alone (its `queue_edits.protected` is empty; see [queue edits during a run](run-lanes.md#queue-edits-during-a-run)).",
+      "broader": [
+        "decision"
+      ],
+      "notation": "stop_failed",
+      "queueStatus": [
+        "slice-status/failed"
+      ]
+    },
+    {
+      "id": "evaluation-decision",
+      "prefLabel": "evaluation decision",
+      "definition": "The `decision` in `evaluate_handoff.py`'s report for a slice finished outside `run_next.py`.",
+      "broader": [
+        "verdict"
+      ],
+      "owner": "docs/reference/exit-codes.md#evaluation-decisions"
+    },
+    {
+      "id": "evaluation-decision/accept",
+      "prefLabel": "accept",
+      "definition": "The handoff reported `done` and the historical handoff evaluation passed all checks. Without `--dry-run`, the slice's queue status becomes `done`. Only a `done` handoff can be accepted.",
+      "broader": [
+        "evaluation-decision"
+      ],
+      "notation": "accept",
+      "queueStatus": [
+        "slice-status/done"
+      ],
+      "exitCode": 0
+    },
+    {
+      "id": "evaluation-decision/reject",
+      "prefLabel": "reject",
+      "definition": "The handoff reported `blocked` or `failed`, and is rejected with that queue status, as `run_next.py` records it. Or a gate rejected a `done` handoff, with queue status `failed`: a path outside the slice's `allowed_paths` at `--base-sha`, too many changed files, a missing or failed validation or replay, or a missing manual proof or proof level. The report's `reason` names the rejection.",
+      "broader": [
+        "evaluation-decision"
+      ],
+      "notation": "reject",
+      "queueStatus": [
+        "slice-status/blocked",
+        "slice-status/failed"
+      ],
+      "exitCode": 1
+    },
+    {
+      "id": "metric-decision",
+      "prefLabel": "metric decision",
+      "definition": "A `decision` label value of the `boundroom.slice.decisions` metric that no report carries.",
+      "broader": [
+        "verdict"
+      ],
+      "owner": "docs/architecture/agent-telemetry.md"
+    },
+    {
+      "id": "metric-decision/failed",
+      "prefLabel": "failed",
+      "definition": "The slice failed under the supervisor before the gates judged it. Its failure report's `decision` is `stop_failed`, and its `reason` carries the failure reason.",
+      "broader": [
+        "metric-decision"
+      ],
+      "notation": "failed",
+      "queueStatus": [
+        "slice-status/failed"
+      ]
+    },
+    {
+      "id": "failure-reason",
+      "prefLabel": "failure reason",
+      "definition": "Why a claimed slice failed under the supervisor: the failure report's reason code, also carried by the trace's decision span.",
+      "broader": [
+        "reason-code"
+      ],
+      "owner": "docs/reference/exit-codes.md#failure-reasons"
+    },
+    {
+      "id": "failure-reason/agent_exit_nonzero",
+      "prefLabel": "agent_exit_nonzero",
+      "definition": "The agent command exited with a code other than 0 or 124.",
+      "broader": [
+        "failure-reason"
+      ],
+      "notation": "agent_exit_nonzero",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": "agent"
+    },
+    {
+      "id": "failure-reason/agent_timeout",
+      "prefLabel": "agent_timeout",
+      "definition": "The agent command exited 124.",
+      "broader": [
+        "failure-reason"
+      ],
+      "notation": "agent_timeout",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 124
+    },
+    {
+      "id": "failure-reason/supervisor_error",
+      "prefLabel": "supervisor_error",
+      "definition": "The supervisor failed while running or judging the slice: the handoff timeout passed, the command could not start, or any other error before the verdict was recorded, such as one in the validation replay, in the judgement of the handoff, or in writing the verdict to the queue or board.",
+      "broader": [
+        "failure-reason"
+      ],
+      "notation": "supervisor_error",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "failure-reason/handoff_missing",
+      "prefLabel": "handoff_missing",
+      "definition": "The agent exited 0 but wrote no handoff at the expected path.",
+      "broader": [
+        "failure-reason"
+      ],
+      "notation": "handoff_missing",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "failure-reason/handoff_invalid",
+      "prefLabel": "handoff_invalid",
+      "definition": "The handoff can't be read, isn't valid JSON, or doesn't match the handoff schema.",
+      "broader": [
+        "failure-reason"
+      ],
+      "notation": "handoff_invalid",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "failure-reason/handoff_slice_mismatch",
+      "prefLabel": "handoff_slice_mismatch",
+      "definition": "The handoff names a different slice from the one in progress.",
+      "broader": [
+        "failure-reason"
+      ],
+      "notation": "handoff_slice_mismatch",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "failure-reason/git_error",
+      "prefLabel": "git_error",
+      "definition": "Git failed while the supervisor measured the slice after the session: listing dirty paths, listing the slice's commits or reading HEAD. Or HEAD no longer descends from the commit the slice started at.",
+      "broader": [
+        "failure-reason"
+      ],
+      "notation": "git_error",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "lane-failure-reason",
+      "prefLabel": "lane failure reason",
+      "definition": "A failure reason only a lane records, beside `run_next.py`'s failure reasons.",
+      "broader": [
+        "reason-code"
+      ],
+      "owner": "docs/reference/exit-codes.md#lane-failure-reasons"
+    },
+    {
+      "id": "lane-failure-reason/lane_uncommitted_changes",
+      "prefLabel": "lane_uncommitted_changes",
+      "definition": "The handoff said `done` and passed every check, but the lane's worktree had changes its runner didn't commit, apart from an untracked handoff. Integration takes commits, so they would be dropped. `run_next.py` records such a slice `done`.",
+      "broader": [
+        "lane-failure-reason"
+      ],
+      "notation": "lane_uncommitted_changes",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "lane-failure-reason/lane_integration_conflict",
+      "prefLabel": "lane_integration_conflict",
+      "definition": "Another lane of the run landed while this one ran, and merging this lane's judged head onto the branch conflicts. Nothing was merged: the branch is where it was, and the kept worktree is back on its own branch. The reason lists the conflicting paths.",
+      "broader": [
+        "lane-failure-reason"
+      ],
+      "notation": "lane_integration_conflict",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "lane-failure-reason/lane_integration_validation",
+      "prefLabel": "lane_integration_validation",
+      "definition": "The lane's merge commit was made, but one of the queue's `policy.integration_validations` failed at it, timed out or couldn't start. The merge is undone: the branch never moved to it. The reason names the command and ends with the end of its output. For a [delegating slice](run-lanes.md#lane-plans-delegation-inside-a-slice) that lands by a fast-forward, the validations run at its final head instead, and the branch isn't moved.",
+      "broader": [
+        "lane-failure-reason"
+      ],
+      "notation": "lane_integration_validation",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "lane-failure-reason/lane_plan_invalid",
+      "prefLabel": "lane_plan_invalid",
+      "definition": "The slice's runner handed `run_lanes` a lane plan that breaks a plan rule: the slice has no `delegation`, the handoff isn't `done`, the plan breaks `lane-plan.schema.json`, a child path is unsafe, outside the slice's paths or on a supervisor-owned path, a child names a validation the slice doesn't, the children leave one of the slice's validations unrun, or exceed `max_children`, the run's budget or the file budget, or a dependency is unknown or circular. No child ran, and the report's `delegation.plan_refusal` lists each rule broken. Also: a revised plan that asks for a second revision, a child lane whose handoff holds a lane plan of its own, and a child whose paths reach a symbolic link when it starts.",
+      "broader": [
+        "lane-failure-reason"
+      ],
+      "notation": "lane_plan_invalid",
+      "queueStatus": [
+        "slice-status/failed"
+      ],
+      "exitCode": 2
+    },
+    {
+      "id": "recovery-reason",
+      "prefLabel": "recovery reason",
+      "definition": "The reason code `run_lanes --recover` closes a recovered attempt's records with.",
+      "broader": [
+        "reason-code"
+      ],
+      "owner": "docs/reference/run-lanes.md#recovering-a-killed-run-and-continuing"
+    },
+    {
+      "id": "recovery-reason/lane_recovered",
+      "prefLabel": "lane_recovered",
+      "definition": "The slice never landed, so `--recover` put it back to `queued`, its work kept at checkpoint refs that the reason names. The recovery itself exits 0.",
+      "broader": [
+        "recovery-reason"
+      ],
+      "notation": "lane_recovered",
+      "queueStatus": [
+        "slice-status/queued"
+      ]
+    },
+    {
+      "id": "prompt-error",
+      "prefLabel": "prompt or rules error",
+      "definition": "A code that stops `run_next` before it claims a slice because it can't render the prompt. The slice stays queued and no agent starts; the message is `stop: ` and then the code.",
+      "broader": [
+        "reason-code"
+      ],
+      "owner": "docs/reference/exit-codes.md#prompt-and-rules-errors"
+    },
+    {
+      "id": "prompt-error/runner_rules_symlink",
+      "prefLabel": "runner_rules_symlink",
+      "definition": "`automation/runner-rules.md` is a symbolic link.",
+      "broader": [
+        "prompt-error"
+      ],
+      "notation": "runner_rules_symlink"
+    },
+    {
+      "id": "prompt-error/runner_rules_not_file",
+      "prefLabel": "runner_rules_not_file",
+      "definition": "`automation/runner-rules.md` exists but isn't a regular file.",
+      "broader": [
+        "prompt-error"
+      ],
+      "notation": "runner_rules_not_file"
+    },
+    {
+      "id": "prompt-error/runner_rules_unreadable",
+      "prefLabel": "runner_rules_unreadable",
+      "definition": "`automation/runner-rules.md` exists but can't be read, for example for lack of permission.",
+      "broader": [
+        "prompt-error"
+      ],
+      "notation": "runner_rules_unreadable"
+    },
+    {
+      "id": "prompt-error/runner_rules_too_large",
+      "prefLabel": "runner_rules_too_large",
+      "definition": "`automation/runner-rules.md` is larger than 32 KiB.",
+      "broader": [
+        "prompt-error"
+      ],
+      "notation": "runner_rules_too_large"
+    },
+    {
+      "id": "prompt-error/runner_rules_not_utf8",
+      "prefLabel": "runner_rules_not_utf8",
+      "definition": "`automation/runner-rules.md` isn't UTF-8.",
+      "broader": [
+        "prompt-error"
+      ],
+      "notation": "runner_rules_not_utf8"
+    },
+    {
+      "id": "prompt-error/unknown_prompt_placeholder",
+      "prefLabel": "unknown_prompt_placeholder",
+      "definition": "A prompt fragment uses a `__PLACEHOLDER__` the supervisor doesn't fill.",
+      "broader": [
+        "prompt-error"
+      ],
+      "notation": "unknown_prompt_placeholder"
+    },
+    {
+      "id": "prompt-error/prompt_fragment_unreadable",
+      "prefLabel": "prompt_fragment_unreadable",
+      "definition": "`automation/prompts/base.md` or `automation/prompts/slice.md` is missing, can't be read, or isn't UTF-8.",
+      "broader": [
+        "prompt-error"
+      ],
+      "notation": "prompt_fragment_unreadable"
+    },
+    {
+      "id": "refusal-code",
+      "prefLabel": "operator status refusal",
+      "definition": "A `code` in `operator_status.py`'s `refusals`: why `run_next.py` would refuse to start, or why the report is incomplete. The command exits 1 when any refusal with exit code 1 is present, and 0 otherwise.",
+      "broader": [
+        "reason-code",
+        "operator-status"
+      ],
+      "owner": "docs/reference/exit-codes.md#refusals"
+    },
+    {
+      "id": "refusal-code/queue_unreadable",
+      "prefLabel": "queue_unreadable",
+      "definition": "The queue couldn't be loaded, so the report is incomplete.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "queue_unreadable",
+      "exitCode": 1
+    },
+    {
+      "id": "refusal-code/board_inside_repository",
+      "prefLabel": "board_inside_repository",
+      "definition": "The board directory is inside the repository. Keep boards outside it.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "board_inside_repository"
+    },
+    {
+      "id": "refusal-code/board_unreadable",
+      "prefLabel": "board_unreadable",
+      "definition": "The board couldn't be read, so the report is incomplete.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "board_unreadable",
+      "exitCode": 1
+    },
+    {
+      "id": "refusal-code/git_unavailable",
+      "prefLabel": "git_unavailable",
+      "definition": "Git couldn't be run in the repository, so the report is incomplete.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "git_unavailable",
+      "exitCode": 1
+    },
+    {
+      "id": "refusal-code/active_slice",
+      "prefLabel": "active_slice",
+      "definition": "The queue already has an `in_progress` slice, so `run_next.py` would refuse to start.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "active_slice"
+    },
+    {
+      "id": "refusal-code/no_eligible_slice",
+      "prefLabel": "no_eligible_slice",
+      "definition": "No queued slice is eligible: none is `queued` with its dependencies `done`.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "no_eligible_slice"
+    },
+    {
+      "id": "refusal-code/dirty_outside_scope",
+      "prefLabel": "dirty_outside_scope",
+      "definition": "The repository is dirty outside the next slice's `allowed_paths`, so `run_next.py` would refuse to claim it.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "dirty_outside_scope"
+    },
+    {
+      "id": "refusal-code/no_agent_command",
+      "prefLabel": "no_agent_command",
+      "definition": "No agent command template is configured. Pass `--agent-cmd` or set `policy.agent_command_template`.",
+      "broader": [
+        "refusal-code"
+      ],
+      "notation": "no_agent_command"
+    },
+    {
+      "id": "admission-result",
+      "prefLabel": "admission result",
+      "altLabel": [
+        "hold reason"
+      ],
+      "definition": "The `result` label of the `boundroom.lanes.admission` metric: a slice admitted as its lane starts, or the reason a slice was held at an admission.",
+      "broader": [
+        "lane"
+      ],
+      "owner": "docs/reference/run-lanes.md#telemetry-and-status"
+    },
+    {
+      "id": "admission-result/admitted",
+      "prefLabel": "admitted",
+      "definition": "The slice was admitted, and its lane starts.",
+      "broader": [
+        "admission-result"
+      ],
+      "notation": "admitted"
+    },
+    {
+      "id": "admission-result/overlap",
+      "prefLabel": "overlap",
+      "definition": "Held: its `allowed_paths` overlap a running lane's, compared without case.",
+      "broader": [
+        "admission-result"
+      ],
+      "notation": "overlap"
+    },
+    {
+      "id": "admission-result/held",
+      "prefLabel": "held",
+      "definition": "Held: its paths overlap those a slice held before it reserves.",
+      "broader": [
+        "admission-result"
+      ],
+      "notation": "held"
+    },
+    {
+      "id": "admission-result/exclusive",
+      "prefLabel": "exclusive",
+      "definition": "Held: it or a running slice is `exclusive`, which runs alone, waiting for every running lane.",
+      "broader": [
+        "admission-result"
+      ],
+      "notation": "exclusive"
+    },
+    {
+      "id": "admission-result/ceiling",
+      "prefLabel": "ceiling",
+      "definition": "Held: the run's ceiling of lanes at once, the queue's `policy.max_lanes` lowered by `--max-lanes`, is reached.",
+      "broader": [
+        "admission-result"
+      ],
+      "notation": "ceiling"
+    },
+    {
+      "id": "admission-result/budget",
+      "prefLabel": "budget",
+      "definition": "Held: the run's autonomous budget is spent.",
+      "broader": [
+        "admission-result"
+      ],
+      "notation": "budget"
+    },
+    {
+      "id": "span-status",
+      "prefLabel": "span error status",
+      "definition": "The description of a span's ERROR status when it ends in error, a reason code rather than message text.",
+      "broader": [
+        "reason-code"
+      ],
+      "owner": "docs/architecture/agent-telemetry.md"
+    },
+    {
+      "id": "span-status/exit_nonzero",
+      "prefLabel": "exit_nonzero",
+      "definition": "`boundroom.run` ended because the process exited non-zero, including the sync tool's `--check` finding drift.",
+      "broader": [
+        "span-status"
+      ],
+      "notation": "exit_nonzero"
+    },
+    {
+      "id": "span-status/refused",
+      "prefLabel": "refused",
+      "definition": "`boundroom.run` ended in a sync refusal.",
+      "broader": [
+        "span-status"
+      ],
+      "notation": "refused"
+    },
+    {
+      "id": "span-status/interrupted",
+      "prefLabel": "interrupted",
+      "definition": "`boundroom.lane` ended because an interrupt stopped the lane.",
+      "broader": [
+        "span-status"
+      ],
+      "notation": "interrupted"
+    },
+    {
+      "id": "exit-code/0",
+      "prefLabel": "0",
+      "definition": "Success. For `run_next.py` and `run_lanes.py`, the run ended at a stop, whatever the verdict of the slices it judged.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "0"
+    },
+    {
+      "id": "exit-code/1",
+      "prefLabel": "1",
+      "definition": "A command's own finding, such as drift, an incomplete report or a rejected slice, as its table says. Also any Python command that meets an error it doesn't handle exits 1 with a traceback: that is a bug.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "1"
+    },
+    {
+      "id": "exit-code/2",
+      "prefLabel": "2",
+      "definition": "The command line is wrong (`argparse` exits 2 before the command does anything), or the command refused. For `run_next.py` and `run_lanes.py`, refused before claiming the next slice, or a claimed slice failed under the supervisor.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "2"
+    },
+    {
+      "id": "exit-code/64",
+      "prefLabel": "64",
+      "altLabel": [
+        "EX_USAGE"
+      ],
+      "definition": "A usage error (sysexits.h): flags that can't go together, or a missing or invalid argument.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "64"
+    },
+    {
+      "id": "exit-code/66",
+      "prefLabel": "66",
+      "altLabel": [
+        "EX_NOINPUT"
+      ],
+      "definition": "A missing input (sysexits.h).",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "66"
+    },
+    {
+      "id": "exit-code/69",
+      "prefLabel": "69",
+      "altLabel": [
+        "EX_UNAVAILABLE"
+      ],
+      "definition": "A missing program (sysexits.h), such as a runner that isn't installed.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "69"
+    },
+    {
+      "id": "exit-code/73",
+      "prefLabel": "73",
+      "altLabel": [
+        "EX_CANTCREAT"
+      ],
+      "definition": "An output that can't be created (sysexits.h).",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "73"
+    },
+    {
+      "id": "exit-code/78",
+      "prefLabel": "78",
+      "altLabel": [
+        "EX_CONFIG"
+      ],
+      "definition": "A configuration that refuses the run (sysexits.h). Nothing was claimed.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "78"
+    },
+    {
+      "id": "exit-code/124",
+      "prefLabel": "124",
+      "definition": "The agent command timed itself out, for example under `timeout(1)`. `run_next.py` passes it through and records `agent_timeout`.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "124"
+    },
+    {
+      "id": "exit-code/130",
+      "prefLabel": "130",
+      "definition": "Ctrl-C stopped a `run_lanes.py` run: 128 plus `SIGINT`.",
+      "broader": [
+        "exit-code"
+      ],
+      "notation": "130"
+    }
+  ]
+}

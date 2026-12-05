@@ -1,0 +1,6 @@
+# Synced by Tools/boundroom-sync.sh (a template: a consumer's own copy is kept).
+# Python writes bytecode beside every module the supervisor imports. Without this, a consumer
+# whose own .gitignore doesn't cover it would see that bytecode as changes outside the next
+# slice's scope, and every run would stop as dirty.
+__pycache__/
+*.py[cod]

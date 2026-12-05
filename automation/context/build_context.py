@@ -4,15 +4,16 @@ import argparse
 import json
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from automation.context import memory
 from automation.supervisor import policy
 
 
@@ -37,7 +38,7 @@ DOMAIN_DOCS = {
 }
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build a bounded context bundle for one queued slice.")
     parser.add_argument("--slice-id", required=True, help="Queue slice_id to package.")
     parser.add_argument("--queue", default="automation/queue/slices.json", help="Path to the live or example queue JSON file.")
@@ -46,29 +47,40 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--max-doc-chars", type=int, default=2500, help="Maximum characters to keep from each selected document excerpt."
     )
-    return parser.parse_args()
+    parser.add_argument("--memory-config", help="Optional operator-reviewed Hindsight project-to-bank map (JSON).")
+    parser.add_argument("--memory-project", help="Project whose granted bank to recall from; required with --memory-config.")
+    return parser.parse_args(argv)
 
 
 def build_context_bundle(
-    repo_root: Path, queue_path: Path, handoff_dir: Path, slice_id: str, max_doc_chars: int = 2500
+    repo_root: Path,
+    queue_path: Path,
+    handoff_dir: Path,
+    slice_id: str,
+    max_doc_chars: int = 2500,
+    memory_config: Optional[memory.MemoryConfig] = None,
+    memory_project: Optional[str] = None,
+    queue_data: Optional[dict[str, Any]] = None,
+    *,
+    now: Callable[[], datetime] = memory.utc_now,
+    environ: Optional[Mapping[str, str]] = None,
 ) -> dict[str, Any]:
-    queue_schema_path = repo_root / "automation/schemas/slice.schema.json"
-    handoff_schema_path = repo_root / "automation/schemas/handoff.schema.json"
-    queue_data = policy.load_queue(queue_path, queue_schema_path)
+    # ``now`` must return an aware UTC datetime: ``generated_at`` is its ISO form, unconverted.
+    # A caller that already holds the queue (a Kanban projection has no file) passes it in.
+    if queue_data is None:
+        queue_data = policy.load_queue(queue_path)
     slice_record = policy.find_slice(queue_data, slice_id)
     if slice_record is None:
         raise KeyError(f"Unknown slice_id: {slice_id}")
 
-    previous_handoff = find_previous_handoff(
-        queue_data=queue_data, slice_record=slice_record, handoff_dir=handoff_dir, handoff_schema_path=handoff_schema_path
-    )
+    previous_handoff = find_previous_handoff(queue_data=queue_data, slice_record=slice_record, handoff_dir=handoff_dir)
     compact_previous_handoff = compact_handoff(previous_handoff)
 
     document_specs = resolve_document_specs(slice_record=slice_record, repo_root=repo_root)
     documents = load_documents(repo_root, document_specs, max_doc_chars=max_doc_chars)
 
-    return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+    bundle: dict[str, Any] = {
+        "generated_at": now().isoformat(),
         "policy_sentence": POLICY_SENTENCE,
         "repo": {
             "root": str(repo_root),
@@ -80,10 +92,16 @@ def build_context_bundle(
         "validation_ownership": summarize_validation_ownership(slice_record),
         "previous_handoff": compact_previous_handoff,
         "previous_handoff_summary": render_previous_handoff_summary(compact_previous_handoff),
-        "acceptance_checks": build_acceptance_checks(slice_record),
+        "execution_constraints": build_execution_constraints(slice_record),
         "handoff_template": build_handoff_template(slice_record),
         "documents": documents,
     }
+    # Without a memory map the bundle is exactly what it was before RA-CP-003: no key at all.
+    if memory_config is not None:
+        if not memory_project:
+            raise policy.ConfigError("a memory config needs the project whose bank to recall from")
+        bundle["memory"] = memory.recall_section(memory_config, memory_project, slice_record["title"], repo_root, environ=environ)
+    return bundle
 
 
 def summarize_slice(slice_record: dict[str, Any]) -> dict[str, Any]:
@@ -156,7 +174,7 @@ def summarize_validation_ownership(slice_record: dict[str, Any]) -> list[dict[st
     ]
 
 
-def build_acceptance_checks(slice_record: dict[str, Any]) -> list[str]:
+def build_execution_constraints(slice_record: dict[str, Any]) -> list[str]:
     return [
         f"Stay within allowed_paths: {', '.join(slice_record['allowed_paths'])}",
         f"Keep changed files at or below max_files_changed={slice_record['max_files_changed']}",
@@ -261,11 +279,11 @@ def render_contract_status_change(change: dict[str, Any]) -> str:
 
 
 def find_previous_handoff(
-    queue_data: dict[str, Any], slice_record: dict[str, Any], handoff_dir: Path, handoff_schema_path: Path
+    queue_data: dict[str, Any], slice_record: dict[str, Any], handoff_dir: Path
 ) -> Optional[dict[str, Any]]:
     dependency_ids = list(reversed(slice_record["depends_on"]))
     for dependency_id in dependency_ids:
-        handoff = policy.latest_handoff_for_slice(handoff_dir, dependency_id, handoff_schema_path)
+        handoff = policy.latest_handoff_for_slice(handoff_dir, dependency_id)
         if handoff is not None:
             return handoff
 
@@ -273,7 +291,7 @@ def find_previous_handoff(
     current_index = next(index for index, record in enumerate(slices) if record["slice_id"] == slice_record["slice_id"])
     for index in range(current_index - 1, -1, -1):
         previous_id = slices[index]["slice_id"]
-        handoff = policy.latest_handoff_for_slice(handoff_dir, previous_id, handoff_schema_path)
+        handoff = policy.latest_handoff_for_slice(handoff_dir, previous_id)
         if handoff is not None:
             return handoff
     return None
@@ -337,9 +355,15 @@ def git_output(repo_root: Path, command: list[str]) -> str:
     return result.stdout.strip()
 
 
-def main() -> int:
-    args = parse_args()
-    repo_root = REPO_ROOT
+def main(
+    argv: Optional[Sequence[str]] = None,
+    *,
+    repo_root: Optional[Path] = None,
+    now: Callable[[], datetime] = memory.utc_now,
+    environ: Optional[Mapping[str, str]] = None,
+) -> int:
+    args = parse_args(argv)
+    repo_root = REPO_ROOT if repo_root is None else repo_root
     queue_path = repo_root / args.queue
     handoff_dir = repo_root / args.handoff_dir
     bundle = build_context_bundle(
@@ -348,6 +372,10 @@ def main() -> int:
         handoff_dir=handoff_dir,
         slice_id=args.slice_id,
         max_doc_chars=args.max_doc_chars,
+        memory_config=memory.load_config(repo_root / args.memory_config) if args.memory_config else None,
+        memory_project=args.memory_project,
+        now=now,
+        environ=environ,
     )
 
     payload = json.dumps(bundle, indent=2, ensure_ascii=False)
@@ -362,9 +390,9 @@ def main() -> int:
     return 0
 
 
-def _cli_entry() -> int:
+def _cli_entry(argv: Optional[Sequence[str]] = None) -> int:
     try:
-        return main()
+        return main(argv)
     except policy.ConfigError as error:
         print(f"stop: {error}", file=sys.stderr)
         return 2

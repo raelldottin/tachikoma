@@ -1,0 +1,93 @@
+{
+  "$comment": "Generated from automation/schemas/models.py. Do not edit by hand.",
+  "$defs": {
+    "ChildPlan": {
+      "additionalProperties": false,
+      "description": "One child lane of a lane plan. Every field is a model's, and run_lanes checks each against the parent slice.",
+      "properties": {
+        "child_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,39}$",
+          "title": "Child Id",
+          "type": "string"
+        },
+        "objective": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Objective",
+          "type": "string"
+        },
+        "allowed_paths": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Allowed Paths",
+          "type": "array"
+        },
+        "depends_on": {
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,39}$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Depends On",
+          "type": "array"
+        },
+        "max_files_changed": {
+          "minimum": 1,
+          "title": "Max Files Changed",
+          "type": "integer"
+        },
+        "required_validations": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Required Validations",
+          "type": "array"
+        }
+      },
+      "required": [
+        "child_id",
+        "objective",
+        "allowed_paths",
+        "depends_on",
+        "max_files_changed",
+        "required_validations"
+      ],
+      "title": "ChildPlan",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What a delegating slice's runner hands run_lanes in its handoff's ``lane_plan`` (SPEC-014).",
+  "properties": {
+    "children": {
+      "items": {
+        "$ref": "#/$defs/ChildPlan"
+      },
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Children",
+      "type": "array"
+    },
+    "revise_after": {
+      "default": null,
+      "items": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,39}$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Revise After",
+      "type": "array"
+    }
+  },
+  "required": [
+    "children"
+  ],
+  "title": "Lane Plan",
+  "type": "object"
+}

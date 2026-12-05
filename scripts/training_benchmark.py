@@ -1,6 +1,6 @@
 """Crew-training simulator benchmark: a scored, deterministic, offline gate for the crew-training planner.
 
-Every scenario under automation/benchmark/training/scenarios is a small world (rooms, research, inventory, crew,
+Every scenario under automation/training/scenarios is a small world (rooms, research, inventory, crew,
 optional injected faults) that runs for several simulated days in the offline simulator (sdk.simulation.game), once
 per seed. The executor under test is a *tick*: ``tick(client, now) -> TickReport | None``. It drives a
 RecordingClient, the simulator's Client surface, which journals every training call together with the simulator's
@@ -54,7 +54,7 @@ from sdk.training.planner import plan_training, remaining_stock, replan_after_fi
 from sdk.training.strategy import DEFAULT_STRATEGY, TrainingStrategy, with_consumables  # noqa: E402
 
 ACCOUNT = "bench"
-BENCHMARK_DIR = os.path.join(ROOT, "automation", "benchmark", "training")
+BENCHMARK_DIR = os.path.join(ROOT, "automation", "training")
 SCENARIO_DIR = os.path.join(BENCHMARK_DIR, "scenarios")
 BASELINE_PATH = os.path.join(BENCHMARK_DIR, "baseline.json")
 EXIT_OK, EXIT_GATE, EXIT_ERROR = 0, 1, 2
@@ -2293,7 +2293,7 @@ QA_COPY_PATHS = (
     "run.py",  # the mutation config copies it for the offline daily-run suite (#289); a workspace needs a superset
     "scripts/mutation.py",
     "scripts/training_benchmark.py",
-    "automation/benchmark/training",
+    "automation/training",
 )
 QA_CHANNELS = ("tests", "benchmark")
 BENCH_DETECTED = ("detected", "crash", "timeout")

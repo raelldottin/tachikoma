@@ -1,0 +1,319 @@
+{
+  "$comment": "Boundroom's control-plane ontology (SPEC-015 RA-ONT-002): its classes and properties, with domain, range and axioms. Data for readers and other tools: automation/ontology/resolver.py, not an OWL reasoner, computes what it implies, and nothing in the supervisor reads this file at run time. br:concept names the vocabulary concept (automation/vocabulary/terms.json) a class is; br:resolver names the resolver functions that answer a property; br:assumedBy names the code that relied on the relation before the resolver. automation/tests/test_ontology_model.py checks it against SPEC-015, the vocabulary and the resolver.",
+  "@context": {
+    "br": "https://raelldottin.github.io/boundroom/ontology/",
+    "prov": "http://www.w3.org/ns/prov#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "owl": "http://www.w3.org/2002/07/owl#",
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "vocabulary": "https://raelldottin.github.io/boundroom/vocabulary/",
+    "rdfs:subClassOf": {"@type": "@id", "@container": "@set"},
+    "rdfs:domain": {"@type": "@id"},
+    "rdfs:range": {"@type": "@id"},
+    "owl:inverseOf": {"@type": "@id"},
+    "br:concept": {"@type": "@id"},
+    "br:order": {"@type": "@id"},
+    "br:resolver": {"@container": "@list"},
+    "br:assumedBy": {"@container": "@set"},
+    "br:axioms": {"@container": "@list"}
+  },
+  "@graph": [
+    {
+      "@id": "br:Queue",
+      "@type": "owl:Class",
+      "rdfs:label": "queue",
+      "rdfs:comment": "One slice queue file, the operational authority for what runs.",
+      "rdfs:subClassOf": ["prov:Entity"],
+      "br:identifiedBy": "its repository path and the commit it was read at",
+      "br:concept": "vocabulary:queue"
+    },
+    {
+      "@id": "br:Slice",
+      "@type": "owl:Class",
+      "rdfs:label": "slice",
+      "rdfs:comment": "One queue entry.",
+      "br:identifiedBy": "slice_id",
+      "br:concept": "vocabulary:slice"
+    },
+    {
+      "@id": "br:Attempt",
+      "@type": "owl:Class",
+      "rdfs:label": "attempt",
+      "rdfs:comment": "One run of a slice: a run_next session, or a lane. Broader than the vocabulary's attempt, which is a lane's attempt record.",
+      "rdfs:subClassOf": ["prov:Activity"],
+      "br:identifiedBy": "attempt_id, or the decision report for run_next"
+    },
+    {
+      "@id": "br:RunNextSession",
+      "@type": "owl:Class",
+      "rdfs:label": "run_next session",
+      "rdfs:comment": "A slice run by run_next.py in the repository's own worktree.",
+      "rdfs:subClassOf": ["br:Attempt"],
+      "br:identifiedBy": "the decision report"
+    },
+    {
+      "@id": "br:Lane",
+      "@type": "owl:Class",
+      "rdfs:label": "lane",
+      "rdfs:comment": "A slice run by run_lanes.py in its own Git worktree (SPEC-014).",
+      "rdfs:subClassOf": ["br:Attempt"],
+      "br:identifiedBy": "attempt_id",
+      "br:concept": "vocabulary:lane"
+    },
+    {
+      "@id": "br:SliceLane",
+      "@type": "owl:Class",
+      "rdfs:label": "slice lane",
+      "rdfs:comment": "A lane that runs a queued slice, as opposed to one part of a lane plan.",
+      "rdfs:subClassOf": ["br:Lane"],
+      "br:identifiedBy": "attempt_id"
+    },
+    {
+      "@id": "br:ChildLane",
+      "@type": "owl:Class",
+      "rdfs:label": "child lane",
+      "rdfs:comment": "One part of a lane plan, run in a lane of its own.",
+      "rdfs:subClassOf": ["br:Lane"],
+      "br:identifiedBy": "attempt_id, the parent's attempt_id and the child id",
+      "br:concept": "vocabulary:child-lane"
+    },
+    {
+      "@id": "br:Handoff",
+      "@type": "owl:Class",
+      "rdfs:label": "handoff",
+      "rdfs:comment": "The file a runner wrote at the end of a session.",
+      "rdfs:subClassOf": ["prov:Entity"],
+      "br:identifiedBy": "its path and sha256",
+      "br:concept": "vocabulary:handoff"
+    },
+    {
+      "@id": "br:Decision",
+      "@type": "owl:Class",
+      "rdfs:label": "decision",
+      "rdfs:comment": "The supervisor's verdict on an attempt, as its decision report records it.",
+      "rdfs:subClassOf": ["prov:Entity"],
+      "br:identifiedBy": "the decision report",
+      "br:concept": "vocabulary:decision-report"
+    },
+    {
+      "@id": "br:Evidence",
+      "@type": "owl:Class",
+      "rdfs:label": "evidence",
+      "rdfs:comment": "A proof file, a validation replay or a commit.",
+      "rdfs:subClassOf": ["prov:Entity"],
+      "br:identifiedBy": "path and sha256, or Git object id"
+    },
+    {
+      "@id": "br:Agent",
+      "@type": "owl:Class",
+      "rdfs:label": "agent",
+      "rdfs:comment": "A runner, the supervisor, or boundroom-agent[bot].",
+      "rdfs:subClassOf": ["prov:SoftwareAgent"],
+      "br:identifiedBy": "runner name, or GitHub App ID and bot user id"
+    },
+    {
+      "@id": "br:Runner",
+      "@type": "owl:Class",
+      "rdfs:label": "runner",
+      "rdfs:comment": "The agent that does a slice's work in one session.",
+      "rdfs:subClassOf": ["br:Agent"],
+      "br:identifiedBy": "runner name",
+      "br:concept": "vocabulary:runner"
+    },
+    {
+      "@id": "br:Supervisor",
+      "@type": "owl:Class",
+      "rdfs:label": "supervisor",
+      "rdfs:comment": "The deterministic program that selects, claims, launches and judges slices.",
+      "rdfs:subClassOf": ["br:Agent"],
+      "br:identifiedBy": "the command, run_next.py or run_lanes.py",
+      "br:concept": "vocabulary:supervisor"
+    },
+    {
+      "@id": "br:BoundroomAgentBot",
+      "@type": "owl:Class",
+      "rdfs:label": "boundroom-agent[bot]",
+      "rdfs:comment": "The GitHub App the agent acts as. One agent under three logins (repo-automation-agent[bot], bound-room-agent[bot], boundroom-agent[bot]), merged only through its stable ids, never by inference.",
+      "rdfs:subClassOf": ["br:Agent"],
+      "br:identifiedBy": "GitHub App ID 5696200 and bot user id 354874784"
+    },
+    {
+      "@id": "br:Person",
+      "@type": "owl:Class",
+      "rdfs:label": "person",
+      "rdfs:comment": "A human actor.",
+      "rdfs:subClassOf": ["prov:Person"],
+      "br:identifiedBy": "GitHub user id"
+    },
+    {
+      "@id": "br:Component",
+      "@type": "owl:Class",
+      "rdfs:label": "component",
+      "rdfs:comment": "A consumer-named part of the repository (SPEC-015 rung 4d).",
+      "br:identifiedBy": "consumer-chosen id"
+    },
+    {
+      "@id": "br:PathScope",
+      "@type": "owl:Class",
+      "rdfs:label": "path scope",
+      "rdfs:comment": "A set of repository-relative path prefixes.",
+      "br:identifiedBy": "its normalized prefixes",
+      "br:resolver": ["normalize"]
+    },
+    {
+      "@id": "br:AllowedPaths",
+      "@type": "owl:Class",
+      "rdfs:label": "allowed paths",
+      "rdfs:comment": "A slice's allowed_paths. Read exactly as written: no case folding, no .. resolution, a/** is a literal prefix.",
+      "rdfs:subClassOf": ["br:PathScope"],
+      "br:identifiedBy": "the slice and its normalized prefixes",
+      "br:concept": "vocabulary:allowed-paths",
+      "br:resolver": ["in_allowed"]
+    },
+    {
+      "@id": "br:SupervisorOwnedPaths",
+      "@type": "owl:Class",
+      "rdfs:label": "supervisor-owned paths",
+      "rdfs:comment": "The queue policy's supervisor_owned_paths. Read ignoring case (casefold) and .. steps; an entry's trailing /**, /* and / are dropped.",
+      "rdfs:subClassOf": ["br:PathScope"],
+      "br:identifiedBy": "the queue and each entry's owned prefix",
+      "br:concept": "vocabulary:supervisor-owned-path",
+      "br:resolver": ["owned_prefix", "in_owned"]
+    },
+    {
+      "@id": "br:ProofLevel",
+      "@type": "owl:Class",
+      "rdfs:label": "proof level",
+      "rdfs:comment": "A rung of the proof ladder. Its members are the vocabulary's proof-level concepts, in the vocabulary's order.",
+      "rdfs:subClassOf": ["skos:Concept"],
+      "br:identifiedBy": "its code, such as build-tested",
+      "br:concept": "vocabulary:proof-level"
+    },
+    {
+      "@id": "br:depends_on",
+      "@type": ["owl:ObjectProperty", "owl:TransitiveProperty"],
+      "rdfs:label": "depends on",
+      "rdfs:comment": "A slice waits for each slice it depends on to be done.",
+      "rdfs:domain": "br:Slice",
+      "rdfs:range": "br:Slice",
+      "br:axioms": [
+        "transitive: resolver.closure gives the transitive reading",
+        "eligibility reads only the direct edges: a slice may run once each slice it names is done, whatever those slices depend on (policy.dependencies_satisfied)",
+        "acyclic: a cycle is reported by resolver.cycles; RA-ONT-003 refuses one that reaches a waiting slice"
+      ],
+      "br:resolver": ["closure", "cycles"],
+      "br:assumedBy": ["policy.dependencies_satisfied", "policy.slice_is_eligible", "policy.validate_queue_integrity"]
+    },
+    {
+      "@id": "br:blocks",
+      "@type": ["owl:ObjectProperty"],
+      "rdfs:label": "blocks",
+      "rdfs:comment": "A slice blocks each slice that depends on it. The edge is the inverse of depends_on and lasts as long as it; whether it still holds a slice back depends on the blocking slice's status, which resolver.blocked_by reads.",
+      "rdfs:domain": "br:Slice",
+      "rdfs:range": "br:Slice",
+      "owl:inverseOf": "br:depends_on",
+      "br:axioms": [
+        "inverse of depends_on, so transitive as it is",
+        "derived, never recorded: resolver.blocked_by(queue, X) gives the slices that block X and aren't done yet (X's direct dependencies not yet done), and resolver.waiting_on does the same for a list of dependencies"
+      ],
+      "br:resolver": ["blocked_by", "waiting_on"],
+      "br:assumedBy": ["policy.dependencies_satisfied", "operator_status waiting_on_dependencies", "policy.blocked_slice_reports"]
+    },
+    {
+      "@id": "br:contains",
+      "@type": ["owl:DatatypeProperty"],
+      "rdfs:label": "contains",
+      "rdfs:comment": "A path scope contains a repository-relative path.",
+      "rdfs:domain": "br:PathScope",
+      "rdfs:range": "xsd:string",
+      "br:axioms": [
+        "a prefix contains itself and every path under it, never a sibling; a path under a path under a prefix is under the prefix",
+        "a . or blank prefix contains every path",
+        "allowed paths: exact, and an empty list contains nothing (the queue schema refuses one)",
+        "supervisor-owned paths: casefold and .. resolved, and both the spelled and the resolved path count; a bare glob owns everything",
+        "lane scopes (overlaps): casefold, and an empty list claims everything"
+      ],
+      "br:resolver": ["in_allowed", "in_owned"],
+      "br:assumedBy": [
+        "policy.path_matches_prefix",
+        "policy.out_of_scope_paths",
+        "policy.scope_violations",
+        "policy.owned_digests",
+        "lane_plan.check_plan",
+        "runner_profile._owned_denies"
+      ]
+    },
+    {
+      "@id": "br:overlaps",
+      "@type": ["owl:ObjectProperty", "owl:SymmetricProperty"],
+      "rdfs:label": "overlaps",
+      "rdfs:comment": "Two path scopes overlap when a prefix of one contains a prefix of the other.",
+      "rdfs:domain": "br:PathScope",
+      "rdfs:range": "br:PathScope",
+      "br:axioms": ["symmetric", "reflexive for any non-empty scope", "case folded with casefold", "an empty scope overlaps every scope"],
+      "br:resolver": ["overlaps"],
+      "br:assumedBy": ["lane_admission.paths_overlap", "lane_plan._owned_overlap"]
+    },
+    {
+      "@id": "br:owns",
+      "@type": ["owl:ObjectProperty", "owl:FunctionalProperty"],
+      "rdfs:label": "owns",
+      "rdfs:comment": "A component owns one path scope (SPEC-015 rung 4d, RA-ONT-012).",
+      "rdfs:domain": "br:Component",
+      "rdfs:range": "br:PathScope",
+      "br:axioms": ["functional: two scopes for one component are a conflict to report, not an alias"],
+      "br:resolver": [],
+      "br:assumedBy": []
+    },
+    {
+      "@id": "br:meets",
+      "@type": ["owl:ObjectProperty", "owl:TransitiveProperty"],
+      "rdfs:label": "meets",
+      "rdfs:comment": "A proof level meets every level at or below it on the ladder.",
+      "rdfs:domain": "br:ProofLevel",
+      "rdfs:range": "br:ProofLevel",
+      "br:order": "vocabulary:proof-level",
+      "br:axioms": [
+        "a total order: the vocabulary's proof-level members, lowest first, generated into automation/ontology/ladder.py",
+        "every proof level meets itself (not declared owl:ReflexiveProperty, which with this domain would make every individual a proof level)",
+        "nothing required is always met; a level off the ladder meets nothing; an unknown required level ranks lowest"
+      ],
+      "br:resolver": ["meets"],
+      "br:assumedBy": ["policy.meets_proof_level", "policy.PROOF_LADDER"]
+    },
+    {
+      "@id": "br:attempt_of",
+      "@type": ["owl:ObjectProperty", "owl:FunctionalProperty"],
+      "rdfs:label": "attempt of",
+      "rdfs:comment": "The slice an attempt runs.",
+      "rdfs:domain": "br:Attempt",
+      "rdfs:range": "br:Slice",
+      "br:axioms": ["functional: two slices for one attempt are a conflict to report, not an alias"],
+      "br:resolver": [],
+      "br:assumedBy": ["lane_recovery.AttemptRecord"]
+    },
+    {
+      "@id": "br:child_of",
+      "@type": ["owl:ObjectProperty", "owl:FunctionalProperty"],
+      "rdfs:label": "child of",
+      "rdfs:comment": "The parent attempt a child lane belongs to.",
+      "rdfs:domain": "br:Attempt",
+      "rdfs:range": "br:Attempt",
+      "br:axioms": ["functional", "a child has no children"],
+      "br:resolver": [],
+      "br:assumedBy": ["lane_plan"]
+    },
+    {
+      "@id": "br:judged",
+      "@type": ["owl:ObjectProperty", "owl:FunctionalProperty"],
+      "rdfs:label": "judged",
+      "rdfs:comment": "The attempt a decision judged.",
+      "rdfs:domain": "br:Decision",
+      "rdfs:range": "br:Attempt",
+      "br:axioms": ["functional: two attempts for one decision are a conflict to report"],
+      "br:resolver": [],
+      "br:assumedBy": ["decision reports"]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "repository": "raelldottin/boundroom",
+  "remote": "https://github.com/raelldottin/boundroom.git",
+  "commit": "0ec5e0f4ce84d12ea6ca9ecd74b51f60dc0a0620",
+  "imported_at": "2026-12-05T03:35:37Z",
+  "note": "Tachikoma vendors a snapshot of the reusable harness at this exact Boundroom commit (tag v0.7.2). Boundroom is canonical; Tachikoma never writes to it. To change reusable automation: make the change in Boundroom, publish it there, then run Tools/boundroom-sync.sh --sync with this commit as --pin and commit the updated pin together with the synced files. The manifest that decides which files are canonical-owned is automation/reusable-manifest.json, synced from the same commit."
+}

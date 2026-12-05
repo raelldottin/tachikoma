@@ -2592,7 +2592,7 @@ class QaEvalTests(unittest.TestCase):
         if not os.path.exists(path):  # a mutant workspace copies only the config's copy paths, not the config
             self.skipTest("no automation/mutation/config.json in this tree (mutation workspace)")
         config = mutation.load_config(path)
-        for path in ("scripts/mutation.py", "scripts/training_benchmark.py", "automation/benchmark/training"):
+        for path in ("scripts/mutation.py", "scripts/training_benchmark.py", "automation/training"):
             self.assertIn(path, config.copy)
         self.assertLessEqual(set(config.copy), set(bench.QA_COPY_PATHS))
         mutation.validate_run("scripts/training_benchmark.py", ("tests.test_training_benchmark",),

@@ -1,130 +1,292 @@
 {
-  "title": "Automation Slice Queue",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "version",
-    "policy",
-    "slices"
-  ],
-  "properties": {
-    "version": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "policy": {
-      "type": "object",
+  "$comment": "Generated from automation/schemas/models.py. Do not edit by hand.",
+  "$defs": {
+    "Delegation": {
       "additionalProperties": false,
+      "description": "A slice's opt-in to supervisor-controlled delegation (SPEC-014): the most a lane plan may ask for.",
+      "properties": {
+        "max_children": {
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Max Children",
+          "type": "integer"
+        },
+        "max_lanes": {
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Max Lanes",
+          "type": "integer"
+        },
+        "child_timeout_seconds": {
+          "minimum": 1,
+          "title": "Child Timeout Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_children",
+        "max_lanes",
+        "child_timeout_seconds"
+      ],
+      "title": "Delegation",
+      "type": "object"
+    },
+    "QueuePolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "consecutive_autonomous_limit": {
+          "minimum": 1,
+          "title": "Consecutive Autonomous Limit",
+          "type": "integer"
+        },
+        "handoff_timeout_seconds": {
+          "minimum": 1,
+          "title": "Handoff Timeout Seconds",
+          "type": "integer"
+        },
+        "agent_command_template": {
+          "title": "Agent Command Template",
+          "type": "string"
+        },
+        "supervisor_owned_paths": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Supervisor Owned Paths",
+          "type": "array"
+        },
+        "telemetry": {
+          "$ref": "#/$defs/RepositoryTelemetry",
+          "default": null
+        },
+        "max_lanes": {
+          "default": null,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Max Lanes",
+          "type": "integer"
+        },
+        "lane_setup": {
+          "default": null,
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Lane Setup",
+          "type": "array"
+        },
+        "integration_validations": {
+          "default": null,
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Integration Validations",
+          "type": "array"
+        },
+        "runner_attribution": {
+          "default": null,
+          "title": "Runner Attribution",
+          "type": "boolean"
+        }
+      },
       "required": [
         "consecutive_autonomous_limit",
         "handoff_timeout_seconds",
         "agent_command_template",
         "supervisor_owned_paths"
       ],
+      "title": "QueuePolicy",
+      "type": "object"
+    },
+    "RepositoryTelemetry": {
+      "additionalProperties": false,
+      "description": "The queue policy's optional ``telemetry`` block, which can only reduce telemetry (SPEC-006).",
       "properties": {
-        "consecutive_autonomous_limit": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "handoff_timeout_seconds": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "agent_command_template": {
+        "mode": {
+          "const": "off",
+          "default": null,
+          "title": "Mode",
           "type": "string"
         },
-        "supervisor_owned_paths": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
+        "capture": {
+          "const": "metadata",
+          "default": null,
+          "title": "Capture",
+          "type": "string"
+        },
+        "runner": {
+          "default": null,
+          "enum": [
+            "off",
+            "metadata"
+          ],
+          "title": "Runner",
+          "type": "string"
+        },
+        "environment": {
+          "default": null,
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "title": "Environment",
+          "type": "string"
         }
-      }
+      },
+      "title": "RepositoryTelemetry",
+      "type": "object"
+    },
+    "SliceRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "slice_id": {
+          "minLength": 1,
+          "title": "Slice Id",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "in_progress",
+            "blocked",
+            "deferred",
+            "done",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "priority": {
+          "minimum": 0,
+          "title": "Priority",
+          "type": "integer"
+        },
+        "domain": {
+          "minLength": 1,
+          "title": "Domain",
+          "type": "string"
+        },
+        "allowed_paths": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Allowed Paths",
+          "type": "array"
+        },
+        "required_validations": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Required Validations",
+          "type": "array"
+        },
+        "depends_on": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Depends On",
+          "type": "array"
+        },
+        "max_files_changed": {
+          "minimum": 1,
+          "title": "Max Files Changed",
+          "type": "integer"
+        },
+        "notes": {
+          "title": "Notes",
+          "type": "string"
+        },
+        "entry_condition": {
+          "default": "",
+          "title": "Entry Condition",
+          "type": "string"
+        },
+        "recommended_unblocker": {
+          "default": "",
+          "title": "Recommended Unblocker",
+          "type": "string"
+        },
+        "manual_proof": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Manual Proof",
+          "type": "array"
+        },
+        "required_proof_level": {
+          "default": null,
+          "enum": [
+            "doc-only",
+            "domain-tested",
+            "build-tested",
+            "running-app-smoke",
+            "flow-verified",
+            "screenshot-verified",
+            "device-verified",
+            "testflight-verified"
+          ],
+          "title": "Required Proof Level",
+          "type": "string"
+        },
+        "exclusive": {
+          "default": null,
+          "title": "Exclusive",
+          "type": "boolean"
+        },
+        "delegation": {
+          "$ref": "#/$defs/Delegation",
+          "default": null
+        }
+      },
+      "required": [
+        "slice_id",
+        "title",
+        "status",
+        "priority",
+        "domain",
+        "allowed_paths",
+        "required_validations",
+        "depends_on",
+        "max_files_changed",
+        "notes"
+      ],
+      "title": "SliceRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "policy": {
+      "$ref": "#/$defs/QueuePolicy"
     },
     "slices": {
-      "type": "array",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "slice_id",
-          "title",
-          "status",
-          "priority",
-          "domain",
-          "allowed_paths",
-          "required_validations",
-          "depends_on",
-          "max_files_changed",
-          "notes"
-        ],
-        "properties": {
-          "slice_id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "title": {
-            "type": "string",
-            "minLength": 1
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "queued",
-              "in_progress",
-              "blocked",
-              "deferred",
-              "done",
-              "failed"
-            ]
-          },
-          "priority": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "domain": {
-            "type": "string",
-            "minLength": 1
-          },
-          "allowed_paths": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required_validations": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "depends_on": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "max_files_changed": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "notes": {
-            "type": "string"
-          },
-          "entry_condition": {
-            "type": "string"
-          },
-          "recommended_unblocker": {
-            "type": "string"
-          }
-        }
-      }
+        "$ref": "#/$defs/SliceRecord"
+      },
+      "title": "Slices",
+      "type": "array"
     }
-  }
+  },
+  "required": [
+    "version",
+    "policy",
+    "slices"
+  ],
+  "title": "Automation Slice Queue",
+  "type": "object"
 }
