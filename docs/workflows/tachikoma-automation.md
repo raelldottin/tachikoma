@@ -6,6 +6,9 @@ This document describes the supervised automation workflow for the Tachikoma rep
 
 Tachikoma is a headless Pixel Starships maintenance agent. The automation framework provides a supervisor that runs queued slices sequentially, each slice being a validated unit of work with explicit allowed paths, validation commands, and handoff artifacts.
 
+The existing Hermes board has a separate [Super Team planning and setup guide](hermes-kanban-super-team.md).
+It does not replace the supervisor or modify this repository’s queue.
+
 ## Directory Structure
 
 ```
