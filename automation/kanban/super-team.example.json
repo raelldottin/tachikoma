@@ -1,0 +1,19 @@
+{
+  "work_key": "example-super-team",
+  "mode": "super-team",
+  "objective": "Evaluate a read-only progression report using synthetic journals.\nDo not contact the live game service.",
+  "lanes": [
+    {
+      "name": "report",
+      "paths": [
+        "scripts/progression_example.py"
+      ]
+    },
+    {
+      "name": "docs",
+      "paths": [
+        "docs/examples/progression-example.md"
+      ]
+    }
+  ]
+}
