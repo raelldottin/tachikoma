@@ -2279,7 +2279,7 @@ class QaEvalTests(unittest.TestCase):
     def test_qa_runner_records_channels_by_source_digest(self):
         with tempfile.TemporaryDirectory() as workspace:
             os.makedirs(os.path.join(workspace, "sdk"))
-            scenario_dir = os.path.join(workspace, "automation", "benchmark", "training", "scenarios")
+            scenario_dir = os.path.join(workspace, "automation", "training", "scenarios")
             os.makedirs(scenario_dir)
             for name in ("a.json", "b.json", "notes.txt"):
                 write_json(os.path.join(scenario_dir, name), {})
