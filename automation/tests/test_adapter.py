@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
+import automation.tests.fake_ps  # noqa: F401  (isolates run_agent.sh from the enclosing harness)
 
 VALID_HANDOFF = {
     "slice_id": "test-slice",
@@ -96,7 +97,9 @@ class AdapterTests(unittest.TestCase):
         hermes_script = "#!/usr/bin/env bash\necho 'not json' >&2\nexit 1\n"
         with tempfile.TemporaryDirectory() as temp_dir:
             result, handoff_file = self._run_adapter(Path(temp_dir), hermes_script)
-            self.assertNotEqual(result.returncode, 0)
+            # The agent's own exit status, not a wrapper refusal (78) before the agent ever ran.
+            self.assertEqual(result.returncode, 1, msg=f"stderr: {result.stderr}")
+            self.assertIn("not json", result.stderr)
             self.assertFalse(handoff_file.exists(), "Failed run should not create a handoff")
 
 

@@ -1,6 +1,6 @@
 # Tachikoma Automation Workflow
 
-This document describes the supervised automation workflow for the Tachikoma repository, using the reusable `repo-automation` framework.
+This document describes the supervised automation workflow for the Tachikoma repository, using the reusable Boundroom harness (formerly `repo-automation`).
 
 ## Overview
 
@@ -14,21 +14,27 @@ tachikoma/
 ├── Makefile                      # Validation targets (consumer-owned)
 ├── automation/
 │   ├── README.md                 # Framework documentation (synced)
-│   ├── benchmark/                # Effectiveness benchmark (synced)
+│   ├── boundroom.lock            # Pinned Boundroom commit (consumer-owned)
+│   ├── benchmark/                # Effectiveness benchmark (synced, delete_stale)
 │   ├── context/                  # Context builder (synced)
-│   ├── examples/                 # Example slices/handoffs (synced, templates)
+│   ├── examples/                 # Example payloads (synced, templates)
+│   ├── gauntlet/                 # Critic prompt and review schema (consumer-owned)
 │   ├── handoffs/                 # Handoff history (consumer-owned, .gitkeep)
+│   ├── ontology/                 # Control-plane model (synced)
 │   ├── prompts/                  # Prompt templates (synced, templates)
 │   ├── queue/
 │   │   └── slices.json           # Work queue (consumer-owned)
-│   ├── schemas/                  # JSON schemas (synced)
-│   ├── supervisor/               # Supervisor implementation (synced)
-│   └── tests/                    # Harness tests (synced)
+│   ├── schemas/                  # Queue/handoff contracts (synced, delete_stale)
+│   ├── supervisor/               # Supervisor and run_agent.sh (synced)
+│   ├── training/                 # Crew-training benchmark scenarios and baseline (consumer-owned)
+│   ├── vocabulary/               # Status and proof vocabulary (synced)
+│   └── tests/                    # Harness tests (synced files plus consumer-owned test_adapter.py)
 ├── docs/
 │   └── workflows/
 │       └── tachikoma-automation.md   # This file
 ├── Tools/
-│   └── repo-automation-sync.sh   # Sync utility (synced)
+│   ├── boundroom-sync.sh         # Sync utility (synced)
+│   └── repo-automation-sync.sh   # Old name; forwards to boundroom-sync.sh (synced)
 ├── run.py                        # Tachikoma entry point
 └── sdk/                          # Tachikoma game SDK
 ```
@@ -44,36 +50,20 @@ These files are created and owned by Tachikoma. They survive resyncs:
 - `.github/workflows/automation-check.yml` — CI workflow
 - `docs/workflows/tachikoma-automation.md` — This documentation
 
-## Framework Files (Synced from repo-automation)
+## Framework Files (Synced from Boundroom)
 
-These files are mirrored from `raelldottin/repo-automation` via `Tools/repo-automation-sync.sh`:
-
-- `automation/README.md`
-- `automation/benchmark/`
-- `automation/context/`
-- `automation/examples/` (templates)
-- `automation/prompts/` (templates)
-- `automation/reusable-manifest.json`
-- `automation/schemas/`
-- `automation/supervisor/`
-- `automation/tests/test_harness.py`
-- `automation/tests/test_benchmark_effectiveness.py`
-- `automation/tests/fixtures/cmatrix.eval.json`
-- `docs/workflows/repo-automation.md`
-- `docs/workflows/effectiveness-benchmark.md`
-- `Tools/repo-automation-sync.sh`
-- `THIRD-PARTY-NOTICES.md`
+`automation/reusable-manifest.json` is the authoritative list of files synced from `raelldottin/boundroom`; `automation/boundroom.lock` pins the commit they came from. Directories the manifest marks `delete_stale` (`automation/benchmark/`, `automation/context/`, `automation/schemas/`, `automation/supervisor/`, `automation/vocabulary/`, `automation/ontology/`) belong to Boundroom: a sync removes any file in them that Boundroom does not ship. Keep Tachikoma-owned files out of them. That is why the crew-training benchmark lives in `automation/training/` and the critic review schema in `automation/gauntlet/`.
 
 ## Resyncing the Framework
 
-From the Tachikoma root:
+Run the sync from a Boundroom checkout at the commit to adopt, then commit the synced files together with the updated `automation/boundroom.lock`:
 
 ```bash
-./Tools/repo-automation-sync.sh \
-  --sync \
-  --source /path/to/repo-automation \
-  --target .
+Tools/boundroom-sync.sh --check --target /path/to/tachikoma --pin <full-sha>
+Tools/boundroom-sync.sh --sync --target /path/to/tachikoma --pin <full-sha>
 ```
+
+See `docs/workflows/boundroom.md` for `--status`, `--omit` and `--force-templates`.
 
 ## Prompt Customization
 
