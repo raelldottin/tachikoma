@@ -8,7 +8,13 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from sdk.actions import CATALOG, get_spec
-from sdk.actions.catalog import ROOM_FILL_EMPTY_NOTE, ROOM_FILL_UNREAD_REASON, training_start_verified
+from sdk.actions.catalog import (
+    LAB_UPGRADE_REFUSAL_REASON,
+    LAB_UPGRADE_REQUIRED,
+    ROOM_FILL_EMPTY_NOTE,
+    ROOM_FILL_UNREAD_REASON,
+    training_start_verified,
+)
 from sdk.execution import ActionRunner, UncertainPriorAttemptError, call_arguments
 from sdk.execution import runner as runner_module
 from sdk.fleet import attempts as attempts_module
@@ -45,7 +51,7 @@ class FakeWorld:
         self.alias = alias
         self.state = {key: value for key, value in BASE.items()}
         self.calls = []
-        self.result = True
+        self.result: object = True
         self.raise_on_call = None
         self.effect = None
         self.fail_after_snapshot = False
@@ -127,11 +133,23 @@ class RunnerTests(unittest.TestCase):
         result = self.runner.run("collect_all_resources")
         self.assertEqual(result.outcome, "not-observed")
 
-    def test_ambiguous_response_without_effect_is_uncertain(self):
-        self.world.result = "LAB_UPGRADE_REQUIRED"
+    def test_ambiguous_response_without_effect_is_uncertain_and_not_retried(self):
+        self.world.result = "UNRECOGNIZED_REPLY"
         result = self.runner.run("add_research", {"research_design_id": "501"})
         self.assertEqual(result.outcome, "unknown")
         self.assertIn("ambiguous response", result.reason)
+        with self.assertRaises(UncertainPriorAttemptError):
+            self.runner.run("add_research", {"research_design_id": "501"})
+        self.assertEqual(len(self.world.calls), 1)
+
+    def test_explicit_lab_refusal_is_a_definite_non_success(self):
+        self.world.result = LAB_UPGRADE_REQUIRED
+        result = self.runner.run("add_research", {"research_design_id": "501"})
+        self.assertEqual(result.outcome, "not-observed")
+        self.assertIs(result.event.response_ok, False)
+        self.assertIsNone(result.event.error_class)
+        self.assertEqual(result.reason, LAB_UPGRADE_REFUSAL_REASON)
+        self.assertEqual(self.world.calls, [("addResearch", ("501",))])
 
     def test_exception_is_journaled_as_uncertain_and_not_retried(self):
         self.world.raise_on_call = TimeoutError("synthetic timeout")
@@ -203,11 +221,15 @@ class RunnerTests(unittest.TestCase):
         event = self.journal.read()[0]
         self.assertEqual((event.account_alias, event.outcome), ("alpha", "skipped"))
 
-    def test_after_snapshot_failure_is_uncertain(self):
+    def test_after_snapshot_failure_is_uncertain_and_not_retried(self):
         self.world.fail_after_snapshot = True
-        result = self.runner.run("collect_all_resources")
+        result = self.runner.run("add_research", {"research_design_id": "501"})
         self.assertEqual(result.outcome, "unknown")
         self.assertEqual(result.event.error_class, "ConnectionError")
+        self.world.fail_after_snapshot = False
+        with self.assertRaises(UncertainPriorAttemptError):
+            self.runner.run("add_research", {"research_design_id": "501"})
+        self.assertEqual(len(self.world.calls), 1)
 
     def test_summary_reflects_runner_history(self):
         self.world.effect = gain_minerals
