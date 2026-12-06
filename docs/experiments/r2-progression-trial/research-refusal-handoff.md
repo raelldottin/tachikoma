@@ -20,3 +20,11 @@
 - Hermes Kanban: assign one lead worker as the only writer on this branch. Other workers can validate in separate worktrees. Post the card ID and review-ready SHA in this PR. Claude can review that exact SHA independently; use this PR for findings and fix-ups.
 - Read `AGENTS.md` and respect the repo's slice boundaries. [#335](https://github.com/raelldottin/tachikoma/pull/335) covers legacy lab-first room ordering; do not duplicate it. If it advances, check compatibility offline.
 - Leave #337’s cooldown, workflows, trial schedule, credentials, and auth/replay behavior unchanged. No live account access, workflow dispatch or rerun, force-push, or merge.
+
+## Offline result
+
+- `add_research` now carries a per-spec `definite_refusals` mapping: `Client.addResearch`'s `LAB_UPGRADE_REQUIRED` sentinel maps to the scrubbed journal reason `server refused: lab upgrade required`.
+- The runner records that known refusal as `not-observed` with `response_ok=false` only when the after-snapshot also shows no research started. The scheduler then continues under the existing not-observed policy. A refusal followed by a failed follow-up read stays `unknown` and blocks replay.
+- Timeout, unrecognized reply, and failed after-snapshot remain `unknown`; a second non-idempotent attempt raises `UncertainPriorAttemptError` without another request. Verified research starts and the legacy `addResearch` lab-skip path are unchanged.
+- Pre-fix regression evidence: `tests.test_fleet_research_refusal` failed with `('unknown', True, None, None)` where `('not-observed', True, False, None)` was required. After the fix the focused modules pass 56/56 and `make test` passes 3686 tests (1 skipped). `scripts/ci.py lint`, `scripts/ci.py repository`, and `git diff --check` pass.
+- Remaining risk: the live run #34 response was not directly observed, so the lab refusal remains the leading hypothesis; this change is verified only against the mocked explicit refusal. The exact review-ready head SHA is posted on PR #339.

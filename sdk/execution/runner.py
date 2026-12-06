@@ -148,6 +148,13 @@ def _response_ok(result: Any) -> Optional[bool]:
     return None
 
 
+def _definite_refusal_reason(spec: ActionSpec, response: Any) -> Optional[str]:
+    """The scrubbed reason for a known refusal sentinel, or None for any other response."""
+    if not isinstance(response, str):
+        return None
+    return (spec.definite_refusals or {}).get(response)
+
+
 def planned_cost(expected_cost: Optional[Mapping[str, Any]]) -> dict[str, int]:
     """Normalise a planned cost to journal resource names with positive amounts.
 
@@ -338,9 +345,12 @@ class ActionRunner:
             return dict(spec.evidence(probe_before, spec.evidence_probe(self.client), status, delta))
 
         response_ok: Optional[bool] = None
+        refusal_reason: Optional[str] = None
         error_class: Optional[str] = None
         try:
-            response_ok = _response_ok(method(*call_arguments(spec, params)))
+            response = method(*call_arguments(spec, params))
+            response_ok = _response_ok(response)
+            refusal_reason = _definite_refusal_reason(spec, response)
         except Exception as error:  # the request may still have reached the server
             error_class = type(error).__name__
 
@@ -348,7 +358,8 @@ class ActionRunner:
             after = self._observe()
         except AccountMismatchError as error:
             mismatch = self._record(spec, started, params, outcome="unknown", reason=str(error), attempted=True,
-                                    response_ok=response_ok, error_class="AccountMismatchError",
+                                    response_ok=False if refusal_reason is not None else response_ok,
+                                    error_class="AccountMismatchError",
                                     cost=with_uncertain_cost({}, planned),
                                     evidence=evidence(ReconciliationStatus.UNKNOWN))
             if guard is not None:
@@ -360,7 +371,8 @@ class ActionRunner:
         except Exception as error:
             failed = self._record(spec, started, params, outcome="unknown",
                                   reason="after-snapshot failed; effect cannot be reconciled", attempted=True,
-                                  response_ok=response_ok, error_class=error_class or type(error).__name__,
+                                  response_ok=False if refusal_reason is not None else response_ok,
+                                  error_class=error_class or type(error).__name__,
                                   cost=with_uncertain_cost({}, planned),
                                   evidence=evidence(ReconciliationStatus.UNKNOWN))
             return self._settle(guard, intent, failed) if guard is not None else failed
@@ -370,6 +382,11 @@ class ActionRunner:
         if outcome is not ReconciliationStatus.VERIFIED:
             if error_class:
                 outcome, reason = ReconciliationStatus.UNKNOWN, f"call raised {error_class}; {reason}"
+            elif refusal_reason is not None:
+                # A known refusal is a definite non-success; when the after-read agrees, journal its scrubbed reason.
+                response_ok = False
+                if outcome is ReconciliationStatus.NOT_OBSERVED:
+                    reason = refusal_reason
             elif response_ok is None and outcome is ReconciliationStatus.NOT_OBSERVED:
                 outcome, reason = ReconciliationStatus.UNKNOWN, f"ambiguous response; {reason}"
 
