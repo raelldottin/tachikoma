@@ -151,6 +151,9 @@ class CharacterDesign:
     training_capacity: int = 100
     rarity: str = "Common"
     special_ability_type: str = "None"
+    # Opt-in: the dropship prices (CharacterDesign@MineralCost, @GasCost), left out of the design record when None.
+    mineral_cost: int | None = None
+    gas_cost: int | None = None
 
 
 @dataclass
@@ -337,6 +340,13 @@ class World:
     prestige_recipes: list[tuple[str, str, str]] = field(default_factory=list)
     concurrent_sessions: bool = False
     shared_construction_cap: int | None = None
+    # - dropship_common_crew_id: the crew design the dropship sells for minerals today (LiveOps@CommonCrewId); None
+    #   (the default) leaves CommonCrewId out of LiveOps, so production buys nothing. Buying it
+    #   (CollectDailyReward2 dailyRewardStatus=CommonCrew) charges the design's mineral_cost, adds the crew to the
+    #   roster and sets the CommonCrew bit (2) of the account's daily_reward_status.
+    # - dropship_refuses: the CommonCrew purchase is refused with an errorMessage (nothing charged).
+    dropship_common_crew_id: str | None = None
+    dropship_refuses: bool = False
 
     def character(self, cid: str) -> Character:
         return _find(self.characters, cid, "character")

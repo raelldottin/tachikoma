@@ -1,7 +1,7 @@
 <!---
 This file is auto-generate by a github hook please modify README.template if you don't want to loose your work
 -->
-# //github.com/raelldottin/tachikoma 1.1.7-517
+# //github.com/raelldottin/tachikoma 1.1.7-521
 [![Daily Automated Actions](https://github.com/raelldottin/tachikoma/actions/workflows/daily-run.yml/badge.svg?event=schedule)](https://github.com/raelldottin/tachikoma/actions/workflows/daily-run.yml)
 
 # Tachikoma - Pixel Starships Automation
@@ -89,13 +89,23 @@ branch-protection setup.
 
 ### Boost gauge
 
-After `upgradeRooms`, the daily run spends the boost gauge on at most one item that is under way. `sdk/boost.py` reads the ship record from `GetShipByUserId` and lists the candidates in a fixed order:
+After `upgradeRooms`, the daily run spends the boost gauge on the items that are under way. `sdk/boost.py` reads the ship record from `GetShipByUserId` and lists the candidates in a fixed order:
 
-1. Research being researched, by its `@ResearchId` (`ResearchService/SpeedUpResearchUsingBoostGauge`). The research instance id is sent, never `@ResearchDesignId`.
-2. Each upgrading room, in the ship record's order, by its `@RoomId` (`RoomService/SpeedUpRoomConstructionUsingBoostGauge`).
+1. Each upgrading room, in the ship record's order, by its `@RoomId` (`RoomService/SpeedUpRoomConstructionUsingBoostGauge`). Construction upgrades are boosted through the construction endpoint only.
+2. Each research being researched, by its `@ResearchId` (`ResearchService/SpeedUpResearchUsingBoostGauge`). The research instance id is sent, never `@ResearchDesignId`. Research is boosted through the research endpoint only.
 3. A ship upgrade, when `@UpgradeShipDesignId` is not `""` or `"0"`, by its `@ShipId` (`ShipService/SpeedUpShipConstructionUsingBoostGauge`). The live game uses this construction endpoint for ship upgrades too.
 
-`Client.speedUpBoostGauge` tries the candidates in that order and stops after the first success. A refused or failed call, such as one with an empty gauge, moves on to the next candidate. The one exception is the server's errorCode 100 refusal, "Boost amount has to be at least 5 minutes.": it is about the gauge itself, so no other candidate is tried for the rest of the run. A failed boost never fails the daily run, and the bot never spends starbux on a speedup.
+`Client.speedUpBoostGauge` tries the candidates in that order and keeps applying while the gauge holds more than five minutes: one boost applies at most 12 hours, so a large gauge is spent across several candidates. A successful or failed call moves on to the next candidate. The one exception is the server's errorCode 100 refusal, "Boost amount has to be at least 5 minutes.": the boosts are exhausted then, so no other candidate is tried for the rest of the run. A failed boost never fails the daily run, and the bot never spends starbux on a speedup.
+
+### Dropship crew
+
+After the daily reward, the daily run buys the crew the dropship sells for minerals that day (`LiveOps@CommonCrewId`), at most once a day. It never buys the hero crew sold for starbux. `sdk/dropship.py` decides, and nothing is sent unless:
+
+- a crew is on sale, and the CommonCrew bit (2) of `User@DailyRewardStatus` is not set; that value is a bit mask (Box 1, CommonCrew 2, HeroCrew 4, then the cargo slots);
+- the crew's `CharacterDesign@MineralCost` is a whole positive number and it has no gas price, since an unknown price is never treated as free;
+- the account holds strictly more minerals than that price.
+
+The purchase is `UserService/CollectDailyReward2?dailyRewardStatus=CommonCrew&argument=<CommonCrewId>`. The argument is assumed to be the crew id: no live capture of this purchase exists yet, and a wrong argument is refused without spending anything. A refusal is logged and never fails the run. The daily reward step reads the same bit mask, so the box counts as collected whenever its bit is set, even after the crew was bought.
 
 ### Expected refusals
 

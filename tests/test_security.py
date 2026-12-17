@@ -25,7 +25,6 @@ from sdk.security import (
     checksum_heartbeat4,
     checksum_purchase_catalog2,
     checksum_buy_reward2,
-    checksum_add_starbux2,
     checksum_go_to,
     checksum_speedup_travelling,
     ChecksumTimeForDate,
@@ -999,36 +998,6 @@ class TestBuyReward2Checksum(unittest.TestCase):
         self.assertTrue(all(c in "0123456789abcdef" for c in result))
 
 
-class TestAddStarbux2Checksum(unittest.TestCase):
-    """Tests for UserService/AddStarbux2 MD5 checksum.
-
-    Formula (pattern-matched from verified MD5 endpoints GoTo and SpeedUpTravelling;
-    not yet capture-verified for AddStarbux2 specifically):
-        MD5(clientDateTime + quantity + accessToken + ChecksumKey + SavyChecksum)
-    """
-
-    def test_add_starbux2_known_formula(self):
-        """Verify the MD5 formula produces expected output."""
-        result = checksum_add_starbux2("1", "2026-08-10T00:00:00", "tok", "5343", "Savvy!s0d@")
-        import hashlib
-        expected = hashlib.md5(b"2026-08-10T00:00:001tok5343Savvy!s0d@").hexdigest()
-        self.assertEqual(result, expected)
-
-    def test_add_starbux2_raises_on_empty_keys(self):
-        """Should raise UnsupportedNativeChecksum if keys are empty."""
-        from sdk.security import UnsupportedNativeChecksum
-        with self.assertRaises(UnsupportedNativeChecksum):
-            checksum_add_starbux2("1", "2026-08-10T00:00:00", "tok", "", "Savvy!s0d@")
-        with self.assertRaises(UnsupportedNativeChecksum):
-            checksum_add_starbux2("1", "2026-08-10T00:00:00", "tok", "5343", "")
-
-    def test_add_starbux2_returns_32_char_md5(self):
-        """Output should be a 32-char lowercase hex string."""
-        result = checksum_add_starbux2("1", "2026-08-10T00:00:00", "tok", "5343", "Savvy!s0d@")
-        self.assertEqual(len(result), 32)
-        self.assertTrue(all(c in "0123456789abcdef" for c in result))
-
-
 class TestGoToChecksum(unittest.TestCase):
     """Tests for GalaxyService/GoTo MD5 checksum.
 
@@ -1085,6 +1054,39 @@ class TestSpeedUpTravellingChecksum(unittest.TestCase):
         result = checksum_speedup_travelling("2026-08-10T00:00:00", "tok", "5343", "Savvy!s0d@")
         self.assertEqual(len(result), 32)
         self.assertTrue(all(c in "0123456789abcdef" for c in result))
+
+
+class TestAddStarbux2PlaceholderChecksum(unittest.TestCase):
+    """The live client sends a literal placeholder checksum on AddStarbux2.
+
+    A computed, token-derived MD5 is refused by the server with
+    "An error occurred." on every grab, so the endpoint must keep sending the
+    literal 0000 that the shipping client sends.
+    """
+
+    def test_add_starbux2_sends_the_literal_placeholder_checksum(self):
+        from unittest.mock import patch
+
+        class _Response:
+            text = "<UserService><AddStarbux /></UserService>"
+            content = b"<UserService><AddStarbux /></UserService>"
+
+        device = Device(language="en")
+        client = Client(device=device)
+        client.accessToken = SYNTHETIC_ACCESS_TOKEN
+        captured = {}
+
+        def fake_request(url, method, data=None):
+            captured["url"] = url
+            captured["method"] = method
+            return _Response()
+
+        with patch.object(client, "request", side_effect=fake_request):
+            client.AddStarbux2(1)
+
+        self.assertIn("/UserService/AddStarbux2", captured["url"])
+        self.assertRegex(captured["url"], r"checksum=0000(&|$)")
+        self.assertEqual(captured["method"], "POST")
 
 
 if __name__ == '__main__':

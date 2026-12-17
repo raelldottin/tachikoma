@@ -450,52 +450,6 @@ def checksum_buy_reward2(
     return hashlib.md5(encrypted.encode("utf-8")).hexdigest()
 
 
-def checksum_add_starbux2(
-    quantity: str,
-    client_date_time: str,
-    access_token: str,
-    checksum_key: str = CHECKSUM_KEY,
-    savy_checksum: str = SAVY_CHECKSUM,
-) -> str:
-    """Compute the UserService/AddStarbux2 native checksum.
-
-    URL: /UserService/AddStarbux2?quantity={0}&clientDateTime={1}&checksum={2}&accessToken={3}
-
-    Formula (pattern-matched from verified MD5 endpoints GoTo and SpeedUpTravelling;
-    not yet capture-verified for AddStarbux2 specifically):
-        preimage  = clientDateTime + quantity + accessToken + checksumKey
-        encrypted = preimage + savyChecksum
-        checksum  = MD5(encrypted)
-
-    Verified endpoints GoTo and SpeedUpTravelling both place clientDateTime FIRST in the
-    preimage regardless of URL parameter order. This change aligns AddStarbux2 with that
-    pattern. The previous formula (quantity first) was inferred from IL2CPP template
-    but caused "An error occurred" responses from the live server.
-
-    Args:
-        quantity: Starbux quantity (e.g., "1")
-        client_date_time: Current UTC timestamp "yyyy-MM-ddTHH:mm:ss"
-        access_token: Current session access token
-        checksum_key: Configuration.ChecksumKey ("5343")
-        savy_checksum: Configuration.SavyChecksum ("Savvy!s0d@")
-
-    Returns:
-        32-char MD5 hex digest.
-
-    Raises:
-        UnsupportedNativeChecksum: If checksum_key or savy_checksum is empty/None.
-    """
-    if not checksum_key or not savy_checksum:
-        raise UnsupportedNativeChecksum(
-            "AddStarbux2 requires checksum_key and savy_checksum "
-            "configuration values compatible with the installed game version."
-        )
-
-    preimage = client_date_time + quantity + access_token + checksum_key
-    encrypted = preimage + savy_checksum
-    return hashlib.md5(encrypted.encode("utf-8")).hexdigest()
-
-
 def checksum_go_to(
     star_system_id: str,
     client_date_time: str,

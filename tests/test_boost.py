@@ -141,7 +141,7 @@ class PlanShapeTests(unittest.TestCase):
 
     def test_non_mapping_entries_are_skipped(self):
         self.assertEqual(plan_boost_gauge(ship(researches=["x", None, research()], rooms=[42, room()])),
-                         (research_d(), room_d()))
+                         (room_d(), research_d()))
 
     def test_a_non_mapping_ship_gives_no_decisions(self):
         for record in (None, [], "ship", 0, [ship(upgrade="109")]):
@@ -153,22 +153,22 @@ class PlanShapeTests(unittest.TestCase):
                                    '<Researches><Research ResearchId="501" ResearchDesignId="10" '
                                    'ResearchState="Researching"/></Researches>'))
         self.assertIsInstance(one["Rooms"]["Room"], dict)
-        self.assertEqual(plan_boost_gauge(one), (research_d("501"), room_d("104")))
+        self.assertEqual(plan_boost_gauge(one), (room_d("104"), research_d("501")))
         empty = parsed_ship(ship_xml("<Rooms/><Researches/>"))
         self.assertEqual(plan_boost_gauge(empty), ())
         self.assertEqual(plan_boost_gauge(parsed_ship(ALL_UNDER_WAY)),
-                         (research_d("501"), room_d("104"), room_d("106"), SHIP_D))
+                         (room_d("104"), room_d("106"), research_d("501"), SHIP_D))
 
 
 class PlanOrderTests(unittest.TestCase):
-    def test_order_is_research_then_rooms_in_document_order_then_ship(self):
+    def test_order_is_rooms_in_document_order_then_research_then_ship(self):
         record = ship(researches=[research("501")], rooms=[room("106"), room("104")], upgrade="109")
-        self.assertEqual(plan_boost_gauge(record), (research_d("501"), room_d("106"), room_d("104"), SHIP_D))
+        self.assertEqual(plan_boost_gauge(record), (room_d("106"), room_d("104"), research_d("501"), SHIP_D))
 
     def test_order_does_not_depend_on_key_order(self):
         record = ship(researches=research(), rooms=room(), upgrade="109")
         reordered = dict(reversed(list(record.items())))
-        self.assertEqual(plan_boost_gauge(reordered), (research_d(), room_d(), SHIP_D))
+        self.assertEqual(plan_boost_gauge(reordered), (room_d(), research_d(), SHIP_D))
 
     def test_planning_is_deterministic_and_leaves_the_input_unchanged(self):
         record = parsed_ship(ALL_UNDER_WAY)
@@ -264,35 +264,34 @@ class SpeedUpBoostGaugeTests(ClientCase):
     def use_ship(self, xml):
         self.client.shipByUserId = xmltodict.parse(xml)
 
-    def test_stops_after_the_first_success(self):
+    def test_keeps_applying_after_a_success(self):
         self.use_ship(ALL_UNDER_WAY)
-        request = self.serve(SUCCESS)
+        request = self.serve(SUCCESS, SUCCESS, SUCCESS, SUCCESS)
         self.assertIs(self.client.speedUpBoostGauge(), True)
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST")])
+        self.assertEqual(self.sent(request), EVERY_CANDIDATE)
 
     def test_a_failed_call_moves_on_to_the_next_candidate(self):
         self.use_ship(ALL_UNDER_WAY)
-        request = self.serve(REFUSED, None, SUCCESS)
+        request = self.serve(REFUSED, None, SUCCESS, None)
         self.assertIs(self.client.speedUpBoostGauge(), True)
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST"),
-                                              (ROOM_URL.format("106"), "POST")])
+        self.assertEqual(self.sent(request), EVERY_CANDIDATE)
 
     def test_a_raising_call_moves_on_and_never_raises(self):
         self.use_ship(ALL_UNDER_WAY)
         request = self.serve(requests.ConnectionError("down"), RuntimeError("boom"), REFUSED, SUCCESS)
         with self.assertLogs(level="WARNING") as logs:
             self.assertIs(self.client.speedUpBoostGauge(), True)
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST"),
-                                              (ROOM_URL.format("106"), "POST"), (SHIP_URL, "POST")])
+        self.assertEqual(self.sent(request), [(ROOM_URL.format("104"), "POST"), (ROOM_URL.format("106"), "POST"),
+                                              (RESEARCH_URL, "POST"), (SHIP_URL, "POST")])
         self.assertEqual(len(logs.records), 2)
 
     def test_a_raising_call_logs_no_access_token(self):
         self.use_ship(ALL_UNDER_WAY)
         leak = RuntimeError(f"failed: {RESEARCH_URL}")
-        request = self.serve(leak, SUCCESS)
+        request = self.serve(leak, SUCCESS, None, None)
         with self.assertLogs(level="WARNING") as logs:
             self.assertIs(self.client.speedUpBoostGauge(), True)
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST")])
+        self.assertEqual(self.sent(request), EVERY_CANDIDATE)
         self.assertNotIn(TOKEN, "\n".join(logs.output))
 
     def test_a_raising_ship_read_logs_no_access_token(self):
@@ -306,8 +305,8 @@ class SpeedUpBoostGaugeTests(ClientCase):
         self.use_ship(ALL_UNDER_WAY)
         request = self.serve(REFUSED, REFUSED, http_error(), RuntimeError("boom"))
         self.assertIsNone(self.client.speedUpBoostGauge())
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST"),
-                                              (ROOM_URL.format("106"), "POST"), (SHIP_URL, "POST")])
+        self.assertEqual(self.sent(request), [(ROOM_URL.format("104"), "POST"), (ROOM_URL.format("106"), "POST"),
+                                              (RESEARCH_URL, "POST"), (SHIP_URL, "POST")])
 
     def test_the_ship_upgrade_alone_is_boosted(self):
         self.use_ship(ship_xml("<Rooms/><Researches/>", upgrade="109"))
@@ -324,9 +323,11 @@ class SpeedUpBoostGaugeTests(ClientCase):
         request.assert_not_called()
 
     def test_reads_the_ship_when_none_is_cached(self):
-        request = self.serve(reply(ALL_UNDER_WAY), SUCCESS)
+        request = self.serve(reply(ALL_UNDER_WAY), SUCCESS, SUCCESS, SUCCESS, SUCCESS)
         self.assertIs(self.client.speedUpBoostGauge(), True)
-        self.assertEqual(self.sent(request), [(SHIP_READ_URL, "GET"), (RESEARCH_URL, "POST")])
+        self.assertEqual(self.sent(request), [(SHIP_READ_URL, "GET"), (ROOM_URL.format("104"), "POST"),
+                                              (ROOM_URL.format("106"), "POST"), (RESEARCH_URL, "POST"),
+                                              (SHIP_URL, "POST")])
 
     def test_a_failed_or_raising_ship_read_sends_no_boost_and_never_raises(self):
         for answer in (None, reply("<ShipService/>"), requests.ConnectionError("down")):
@@ -348,28 +349,35 @@ def live_boost(element, service=None):
 RESEARCH_TOO_LOW = live_boost("SpeedUpResearchUsingBoostGauge")
 ROOM_TOO_LOW = live_boost("SpeedUpRoomConstructionUsingBoostGauge")
 SHIP_TOO_LOW = live_boost("SpeedUpShipConstructionUsingBoostGauge", "ShipService")
-EVERY_CANDIDATE = [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST"), (ROOM_URL.format("106"), "POST"),
-                   (SHIP_URL, "POST")]
+EVERY_CANDIDATE = [(ROOM_URL.format("104"), "POST"), (ROOM_URL.format("106"), "POST"),
+                   (RESEARCH_URL, "POST"), (SHIP_URL, "POST")]
 
 
 class BoostAmountRefusalTests(ClientCase):
-    """An errorCode 100 'Boost amount has to be at least 5 minutes.' reply ends the boost for the rest of the run."""
+    """The errorCode 100 refusal means the boosts are exhausted: no other candidate is tried for the run."""
 
     def use_ship(self, xml):
         self.client.shipByUserId = xmltodict.parse(xml)
 
-    def test_a_code_100_refusal_ends_the_boost_for_the_run(self):
+    def test_the_code_100_exhaustion_refusal_ends_the_run(self):
         self.use_ship(ALL_UNDER_WAY)
-        request = self.serve(RESEARCH_TOO_LOW, SUCCESS, SUCCESS, SUCCESS)
+        request = self.serve(ROOM_TOO_LOW, RESEARCH_TOO_LOW, SHIP_TOO_LOW)
         self.assertIsNone(self.client.speedUpBoostGauge())
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST")])
+        self.assertEqual(self.sent(request), [(ROOM_URL.format("104"), "POST")])
         self.assertIs(self.client.boostGaugeRefused, True)
 
-    def test_ordinary_failures_move_on_until_a_code_100_refusal(self):
+    def test_a_success_before_the_exhaustion_refusal_still_counts(self):
         self.use_ship(ALL_UNDER_WAY)
-        request = self.serve(REFUSED, ROOM_TOO_LOW, SUCCESS, SUCCESS)
+        request = self.serve(SUCCESS, ROOM_TOO_LOW, SUCCESS)
+        self.assertIs(self.client.speedUpBoostGauge(), True)
+        self.assertEqual(self.sent(request), [(ROOM_URL.format("104"), "POST"), (ROOM_URL.format("106"), "POST")])
+        self.assertIs(self.client.boostGaugeRefused, True)
+
+    def test_ordinary_failures_move_on_until_the_code_100_exhaustion(self):
+        self.use_ship(ALL_UNDER_WAY)
+        request = self.serve(REFUSED, ROOM_TOO_LOW, SUCCESS)
         self.assertIsNone(self.client.speedUpBoostGauge())
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST"), (ROOM_URL.format("104"), "POST")])
+        self.assertEqual(self.sent(request), [(ROOM_URL.format("104"), "POST"), (ROOM_URL.format("106"), "POST")])
 
     def test_a_code_100_refusal_from_the_ship_endpoint_stops_too(self):
         self.use_ship(ship_xml("<Rooms/><Researches/>", upgrade="109"))
@@ -381,11 +389,11 @@ class BoostAmountRefusalTests(ClientCase):
 
     def test_a_later_call_in_the_same_run_sends_nothing(self):
         self.use_ship(ALL_UNDER_WAY)
-        request = self.serve(RESEARCH_TOO_LOW, reply(ALL_UNDER_WAY), SUCCESS)
+        request = self.serve(ROOM_TOO_LOW, SUCCESS, SUCCESS)
         self.client.speedUpBoostGauge()
         self.client.__dict__.pop("shipByUserId", None)
         self.assertIsNone(self.client.speedUpBoostGauge())
-        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST")])
+        self.assertEqual(self.sent(request), [(ROOM_URL.format("104"), "POST")])
 
     def test_other_boost_failures_still_try_every_candidate(self):
         rows = (reply(f'<SpeedUpResearchUsingBoostGauge errorCode="1" errorMessage="{BOOST_TEXT}"/>'),
@@ -412,19 +420,20 @@ class BoostAmountRefusalTests(ClientCase):
 
     def test_the_stop_is_logged_at_info(self):
         logging.disable(logging.NOTSET)
-        self.use_ship(ALL_UNDER_WAY)
+        self.use_ship(ship_xml("<Rooms/><Researches><Research ResearchId=\"501\" ResearchState=\"Researching\"/></Researches>"))
         self.serve(RESEARCH_TOO_LOW)
         with self.assertLogs(level="INFO") as first:
             self.client.speedUpBoostGauge()
         with self.assertLogs(level="INFO") as second:
             self.client.speedUpBoostGauge()
-        self.assertIn("Boost gauge: the server refused the boost amount (under 5 minutes); skipping the remaining "
-                      "candidates.", "\n".join(first.output))
+        self.assertIn("Boost gauge: the boosts are exhausted (the server refused the boost amount, under 5 minutes); "
+                      "no other candidate is tried.", "\n".join(first.output))
         self.assertIn("Boost gauge: refused earlier this run (boost amount under 5 minutes); not trying again.",
                       "\n".join(second.output))
 
     def test_a_refusal_on_one_client_does_not_stop_another(self):
-        self.use_ship(ALL_UNDER_WAY)
+        research_only = ship_xml("<Rooms/><Researches><Research ResearchId=\"501\" ResearchState=\"Researching\"/></Researches>")
+        self.use_ship(research_only)
         self.serve(RESEARCH_TOO_LOW)
         self.client.speedUpBoostGauge()
         self.assertIs(Client.boostGaugeRefused, False)
@@ -432,7 +441,7 @@ class BoostAmountRefusalTests(ClientCase):
         other.accessToken = TOKEN
         other.user = MagicMock(id="1")
         other.info = {"@Name": ""}
-        other.shipByUserId = xmltodict.parse(ALL_UNDER_WAY)
+        other.shipByUserId = xmltodict.parse(research_only)
         with self.serving(SUCCESS) as request:
             self.assertIs(other.speedUpBoostGauge(), True)
         self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST")])
@@ -453,6 +462,39 @@ class BoostAmountRefusalTests(ClientCase):
         with self.serving(SUCCESS) as request:
             self.assertIsNone(self.client.speedUpBoostGauge())
         request.assert_not_called()
+
+
+class PerKindBoostTests(ClientCase):
+    """Each kind is boosted through its own endpoint, and successes do not stop the remaining candidates."""
+
+    def use_ship(self, xml):
+        self.client.shipByUserId = xmltodict.parse(xml)
+
+    def test_each_kind_is_boosted_through_its_own_endpoint(self):
+        self.use_ship(ALL_UNDER_WAY)
+        request = self.serve(REFUSED, REFUSED, REFUSED, REFUSED)
+        self.assertIsNone(self.client.speedUpBoostGauge())
+        self.assertEqual(self.sent(request), EVERY_CANDIDATE)
+
+    def test_a_construction_success_does_not_stop_the_research_boost(self):
+        self.use_ship(ALL_UNDER_WAY)
+        request = self.serve(SUCCESS, SUCCESS, SUCCESS, SUCCESS)
+        self.assertIs(self.client.speedUpBoostGauge(), True)
+        self.assertEqual(self.sent(request), EVERY_CANDIDATE)
+
+    def test_a_construction_success_does_not_stop_the_ship_boost(self):
+        xml = ship_xml('<Rooms><Room RoomId="104" RoomStatus="Upgrading"/></Rooms><Researches/>', upgrade="109")
+        self.use_ship(xml)
+        request = self.serve(SUCCESS, SUCCESS)
+        self.assertIs(self.client.speedUpBoostGauge(), True)
+        self.assertEqual(self.sent(request), [(ROOM_URL.format("104"), "POST"), (SHIP_URL, "POST")])
+
+    def test_a_research_success_does_not_stop_the_ship_boost(self):
+        xml = ship_xml("<Rooms/><Researches><Research ResearchId=\"501\" ResearchState=\"Researching\"/></Researches>", upgrade="109")
+        self.use_ship(xml)
+        request = self.serve(SUCCESS, SUCCESS)
+        self.assertIs(self.client.speedUpBoostGauge(), True)
+        self.assertEqual(self.sent(request), [(RESEARCH_URL, "POST"), (SHIP_URL, "POST")])
 
 
 if __name__ == "__main__":

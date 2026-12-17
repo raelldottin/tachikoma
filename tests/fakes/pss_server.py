@@ -1154,7 +1154,10 @@ class FakePss:
         return envelope("SettingService", "GetLatestSetting", el("Setting", versions))
 
     def _h_live_ops(self, p: dict) -> str:
-        live_ops = el("LiveOps", {"DailyRewardArgument": self.state.daily_reward_argument})
+        attrs = {"DailyRewardArgument": self.state.daily_reward_argument}
+        if self.state.dropship_common_crew_id is not None:
+            attrs["CommonCrewId"] = self.state.dropship_common_crew_id
+        live_ops = el("LiveOps", attrs)
         return envelope("LiveOpsService", "GetTodayLiveOps", live_ops)
 
     def _h_tasks(self, p: dict) -> str:
@@ -1276,7 +1279,9 @@ class FakePss:
         self._check_version(p, "Character")
         rows = [el("CharacterDesign", {"CharacterDesignId": d.id, "CharacterDesignName": d.name,
                                        "TrainingCapacity": d.training_capacity, "Rarity": d.rarity,
-                                       "SpecialAbilityType": d.special_ability_type})
+                                       "SpecialAbilityType": d.special_ability_type,
+                                       **({"MineralCost": d.mineral_cost} if d.mineral_cost is not None else {}),
+                                       **({"GasCost": d.gas_cost} if d.gas_cost is not None else {})})
                 for d in self._order(self.state.character_designs)]
         return envelope("CharacterService", "ListAllCharacterDesigns", el("CharacterDesigns", None, *rows))
 
@@ -1506,15 +1511,45 @@ class FakePss:
         return envelope("RoomService", "CollectResources", items, user)
 
     def _h_daily_reward(self, p: dict) -> str:
+        # DailyRewardStatus is a bit mask (game client enum: Box 1, CommonCrew 2, HeroCrew 4, ...).
         account = self.state.account
+        kind = p.get("dailyRewardStatus")
+        if kind == "CommonCrew":
+            return self._buy_dropship_crew(p)
+        if kind != "Box":
+            raise _Reject(f"dailyRewardStatus {kind!r} is not a reward production may take", violation=True)
         if p.get("argument") != self.state.daily_reward_argument:
             raise _Reject(f"Invalid daily reward argument {p.get('argument')!r}", violation=True)
         if "daily_reward" in self.live_refusals:
             raise _Reject(DAILY_REWARD_REFUSAL, body=el("CollectDailyReward", {"errorMessage": DAILY_REWARD_REFUSAL}))
-        if account.daily_reward_status == "1":
+        flags = int(account.daily_reward_status)
+        if flags & 1:
             raise _Reject("You already collected this reward")
-        account.daily_reward_status = "1"
+        account.daily_reward_status = str(flags | 1)
         self.state.resources.mineral += DAILY_REWARD_MINERAL
+        return envelope("UserService", "CollectDailyReward",
+                        el("User", {"Id": account.user_id, "DailyRewardStatus": account.daily_reward_status}))
+
+    def _buy_dropship_crew(self, p: dict) -> str:
+        """CollectDailyReward2 dailyRewardStatus=CommonCrew: buy the dropship's crew for minerals."""
+        account = self.state.account
+        crew_id = self.state.dropship_common_crew_id
+        if crew_id is None or p.get("argument") != crew_id:
+            raise _Reject(f"No dropship crew {p.get('argument')!r} on sale", violation=True)
+        design = self.state.character_design(crew_id)
+        flags = int(account.daily_reward_status)
+        if flags & 2:
+            raise _Reject("You already collected this reward")
+        if self.state.dropship_refuses:
+            raise _Reject("An error occurred.")
+        if design.mineral_cost is None or design.gas_cost:
+            raise _Reject(f"Crew design {crew_id} is not sold for minerals", violation=True)
+        if self.state.resources.mineral < design.mineral_cost:
+            raise _Reject("Not enough minerals")
+        self.state.resources.mineral -= design.mineral_cost
+        account.daily_reward_status = str(flags | 2)
+        new_id = str(max([int(c.id) for c in self.state.characters] + [0]) + 1)
+        self.state.characters.append(Character(new_id, design.name, design.id, "0"))
         return envelope("UserService", "CollectDailyReward",
                         el("User", {"Id": account.user_id, "DailyRewardStatus": account.daily_reward_status}))
 

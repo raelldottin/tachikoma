@@ -28,6 +28,7 @@ from .redaction import redact_secrets, safe_log_message  # noqa: F401
 from .execution.training import run_training
 from .training.parse import parse_research_family_levels, research_course
 from .boost import plan_boost_gauge
+from .dropship import BOX as BOX_REWARD, COMMON_CREW as COMMON_CREW_REWARD, Skip as DropshipSkip, plan_mineral_crew, reward_taken
 from .construction import (
     advanced_engineering_level,
     construction_capacity,
@@ -1901,7 +1902,9 @@ class Client(object):
             if isinstance(live_ops, dict) and "@DailyRewardArgument" in live_ops:
                 self.dailyRewardArgument = live_ops["@DailyRewardArgument"]
 
-            if self.info.get("@DailyRewardStatus") == "1":
+            # @DailyRewardStatus is a bit mask (sdk/dropship.py): the box is taken when its bit is set, whatever else
+            # (the dropship crew, a cargo slot) was taken too.
+            if reward_taken(self.info.get("@DailyRewardStatus"), BOX_REWARD):
                 logging.info(
                     f"[{self.info.get('@Name', '')}] Daily reward already collected today."
                 )
@@ -1938,6 +1941,49 @@ class Client(object):
             return False
         except Exception as e:
             logging.error(f"collectDailyReward failed: {redact_secrets(str(e))}")
+            return False
+
+    def buyDropshipMineralCrew(self):
+        """Buy today's dropship crew for minerals (LiveOps@CommonCrewId), never the starbux hero crew.
+
+        sdk/dropship.py decides: a crew on sale, not bought today (the CommonCrew bit of @DailyRewardStatus), a known
+        whole @MineralCost with no gas price, and strictly more minerals than that. No purchase is sent otherwise.
+        The character designs (the price) are read only for a crew on sale and not yet bought, and only when not
+        already loaded; upgradeCharacters reuses them. Returns True when nothing needed buying or the purchase
+        succeeded, False when the server refused it or the step failed.
+        """
+        name = self.info.get("@Name", "")
+        try:
+            live_ops = (getattr(self, "todayLiveOps", None) or {}).get("LiveOpsService", {}).get(
+                "GetTodayLiveOps", {}).get("LiveOps", {})
+            crew_id = live_ops.get("@CommonCrewId") if isinstance(live_ops, dict) else None
+            design = None
+            status = self.info.get("@DailyRewardStatus")
+            # The price is on the crew's design: read the designs only for a crew on sale and not yet bought today.
+            if crew_id not in (None, "", "0") and reward_taken(status, COMMON_CREW_REWARD) is False:
+                if not getattr(self, "allCharacterDesigns", None):
+                    self.listAllCharacterDesigns2()
+                designs = _extract_collection(getattr(self, "allCharacterDesigns", {}), "CharacterDesign")
+                design = next((d for d in designs if d.get("@CharacterDesignId") == crew_id), None)
+            decision = plan_mineral_crew(crew_id, design, status, self.mineralTotal)
+            if isinstance(decision, DropshipSkip):
+                logging.info(f"[{name}] Dropship crew not bought: {decision.reason}.")
+                return True
+            if not self.user.isAuthorized:
+                return False
+            url = (f"{self.baseUrl}/UserService/CollectDailyReward2?dailyRewardStatus=CommonCrew"
+                   f"&argument={decision.crew_design_id}&accessToken={self.accessToken}")
+            r = self.request(url, "POST")
+            if not r or "errorMessage" in r.text:
+                logging.warning(f"[{name}] The dropship crew was not bought: the server refused the request.")
+                return False
+            flags = int(self.info.get("@DailyRewardStatus", "0"))
+            self.info["@DailyRewardStatus"] = str(flags | COMMON_CREW_REWARD)
+            self.mineralTotal = str(int(self.mineralTotal) - decision.mineral_cost)
+            logging.info(f"[{name}] Bought {decision.name} from the dropship for {decision.mineral_cost} minerals.")
+            return True
+        except Exception as e:
+            logging.error(f"buyDropshipMineralCrew failed: {redact_secrets(str(e))}")
             return False
 
     def collectMiningDrone(self, starSystemMarkerId):
@@ -1994,9 +2040,11 @@ class Client(object):
         self.request(url, "POST")
 
     def AddStarbux2(self, quantity=1):
-        from sdk.security import checksum_add_starbux2
         ts = "{0:%Y-%m-%dT%H:%M:%S}".format(DotNet.validDateTime())
-        checksum = checksum_add_starbux2(str(quantity), ts, self.accessToken)
+        # AddStarbux2 takes no real checksum: the live client sends the literal placeholder
+        # 0000 (2023-03-17 capture; the only non-MD5 checksum besides HeartBeat4's 000).
+        # An MD5 here is rejected by the server with "An error occurred." on every grab.
+        checksum = "0000"
         url = f"https://api.pixelstarships.com/UserService/AddStarbux2?quantity={quantity}&clientDateTime={ts}&checksum={checksum}&accessToken={self.accessToken}"
         r = self.request(url, "POST")
         if self._refusal(url, r, FREE_STARBUX_REFUSED):
@@ -2277,13 +2325,19 @@ class Client(object):
         return True
 
     def speedUpBoostGauge(self):
-        """Spend the boost gauge on at most one in-progress item per run.
+        """Spend the boost gauge on the items under way, each through its own endpoint.
 
-        Tries ``sdk.boost.plan_boost_gauge``'s candidates (research, then rooms, then the ship upgrade) in order
-        and stops after the first success; a failed or raising call moves on to the next, except an errorCode 100
-        refusal (boost amount under 5 minutes), which ends the boost for the rest of the run. Returns True after a
-        success and None when nothing was sped up (no candidate, every call failed as with an empty gauge, or the
-        boost was refused). Never raises.
+        The candidates come from ``sdk.boost.plan_boost_gauge`` (rooms, then research, then the ship upgrade).
+        Each kind is boosted through its own endpoint only: an upgrading room through
+        ``SpeedUpRoomConstructionUsingBoostGauge``, a research through ``SpeedUpResearchUsingBoostGauge`` and the
+        ship upgrade through ``SpeedUpShipConstructionUsingBoostGauge``; no kind ever borrows another kind's
+        endpoint.
+
+        The gauge keeps applying while it holds more than five minutes: one boost applies at most 12 hours, so a
+        large gauge is spent across several candidates. A successful or failed call moves on to the next
+        candidate; the server's errorCode 100 refusal ("Boost amount has to be at least 5 minutes.") means the
+        boosts are exhausted and ends the run's remaining candidates. Returns True after a success and None when
+        nothing was sped up. Never raises.
         """
         if self.boostGaugeRefused:
             logging.info(f"[{self.info['@Name']}] Boost gauge: refused earlier this run (boost amount under 5 minutes);"
@@ -2299,17 +2353,21 @@ class Client(object):
         speedups = {"research": self.speedUpResearchUsingBoostGauge,
                     "room": self.speedUpRoomConstructionUsingBoostGauge,
                     "ship": self.speedUpShipConstructionUsingBoostGauge}
+        sped_up = False
         for decision in decisions:
             try:
                 if speedups[decision.kind](decision.id):
-                    return True
+                    sped_up = True
+                    continue
             except Exception as e:
                 logging.warning(
                     f"[{self.info['@Name']}] Boost gauge: {decision.kind} speedup failed: {redact_secrets(str(e))}")
             if self.boostGaugeRefused:
-                logging.info(f"[{self.info['@Name']}] Boost gauge: the server refused the boost amount (under 5 "
-                             "minutes); skipping the remaining candidates.")
-                return None
+                logging.info(f"[{self.info['@Name']}] Boost gauge: the boosts are exhausted (the server refused the "
+                             "boost amount, under 5 minutes); no other candidate is tried.")
+                break
+        if sped_up:
+            return True
         logging.debug(f"[{self.info['@Name']}] Boost gauge: nothing sped up ({len(decisions)} candidates).")
         return None
 
@@ -3870,10 +3928,14 @@ class Client(object):
             logging.info(f'[{self.info.get("@Name", "")}] Ship HP at 100%; proceeding to battle.')
 
             # Determine actual ship HP for CreateBattle9 clientHp parameter.
-            # The official client sends the ship's current HP (e.g. 4000), not a max value.
-            # If clientHp was explicitly passed (non-zero), use it; otherwise use ship's actual HP.
-            actual_client_hp = clientHp if clientHp > 0 else self.getShipHp()
-            if actual_client_hp <= 0:
+            # The live client sends ship HP in URL units = server @Hp x 100 (2026-08-08 capture:
+            # CreateBattle9 clientHp=4000 while the server's Hp field reads 40; FinaliseBattle15
+            # attackingShipHp=2431 while the reply reads Hp="24.31").
+            # If clientHp was explicitly passed (non-zero), it is the ship's server HP too.
+            hp_server = clientHp if clientHp > 0 else self.getShipHp()
+            if hp_server > 0:
+                actual_client_hp = hp_server * 100
+            else:
                 logging.warning(f'[{self.info.get("@Name", "")}] Could not determine ship HP; defaulting to 4000')
                 actual_client_hp = 4000
             logging.info(f'[{self.info.get("@Name", "")}] Using clientHp={actual_client_hp} for battle')

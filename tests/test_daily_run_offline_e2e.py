@@ -123,7 +123,8 @@ KNOWN_DEFECTS = {
 # Client methods run.main() calls on the daily path, in run.py's order (run.py ~L1745-1876).
 DAILY_STEPS = (
     "heartbeat", "purchaseScorchedPodIfAffordable", "grabFlyingStarbux", "collectTaskReward", "getCrewInfo",
-    "upgradeResearches", "upgradeRooms", "speedUpBoostGauge", "collectDailyReward", "collectAvailableMarkers",
+    "upgradeResearches", "upgradeRooms", "speedUpBoostGauge", "collectDailyReward", "buyDropshipMineralCrew",
+    "collectAvailableMarkers",
     "collectMiningDronesWithTravel", "listActiveMarketplaceMessages", "getMessages", "infoBux", "manageTraining",
     "analyzeShipLayout", "getResourceTotals", "upgradeCharacters",
 )
@@ -449,9 +450,14 @@ EXPECTED_STEP_PATHS = {  # manageTraining is owned by EXPECTED_TRAINING_PATHS
                      "POST /RoomService/UpgradeRoom2",  # room 104 -> design 51
                      "POST /RoomService/CollectAllResources",
                      "GET /ShipService/GetShipByUserId"),  # pass 2 requests nothing -> break
-    # One boost per run: the research upgradeResearches started wins over the upgrading rooms and the ship upgrade.
-    "speedUpBoostGauge": ("POST /ResearchService/SpeedUpResearchUsingBoostGauge",),
+    # The gauge keeps applying (one boost applies at most 12 hours): the upgrading rooms first, then the research
+    # upgradeResearches started, then the ship upgrade.
+    "speedUpBoostGauge": ("POST /RoomService/SpeedUpRoomConstructionUsingBoostGauge",
+                          "POST /RoomService/SpeedUpRoomConstructionUsingBoostGauge",
+                          "POST /ResearchService/SpeedUpResearchUsingBoostGauge",
+                          "POST /ShipService/SpeedUpShipConstructionUsingBoostGauge"),
     "collectDailyReward": ("POST /UserService/CollectDailyReward2",),
+    "buyDropshipMineralCrew": (),  # the default world's dropship sells no crew (no LiveOps@CommonCrewId)
     # galaxy-marker-location-and-travel-safety: only the account's markers (UserMarker joined to StarSystemMarker) at
     # the ship's star system are collected, so the step now reads the ship first and also collects drone 9001.
     "collectAvailableMarkers": ("GET /GalaxyService/ListStarSystemMarkersAndUserMarkers",
@@ -493,9 +499,15 @@ EXPECTED_STEP_MUTATIONS = {  # manageTraining is owned by EXPECTED_TRAINING
         ("POST", "/RoomService/UpgradeRoom2", {"roomId": "104", "upgradeRoomDesignId": "51", "accessToken": T}),
         COLLECT),
     "speedUpBoostGauge": (
+        ("POST", "/RoomService/SpeedUpRoomConstructionUsingBoostGauge", {"roomId": "104", "clientDateTime": N,
+                                                                         "accessToken": T}),
+        ("POST", "/RoomService/SpeedUpRoomConstructionUsingBoostGauge", {"roomId": "105", "clientDateTime": N,
+                                                                         "accessToken": T}),
         # @ResearchId of the research AddResearch started, never its design id "10"
         ("POST", "/ResearchService/SpeedUpResearchUsingBoostGauge", {"researchId": "700004", "accessToken": T,
-                                                                     "clientDateTime": N}),),
+                                                                     "clientDateTime": N}),
+        ("POST", "/ShipService/SpeedUpShipConstructionUsingBoostGauge", {"shipId": "800000501", "clientDateTime": N,
+                                                                         "accessToken": T})),
     "collectDailyReward": (
         ("POST", "/UserService/CollectDailyReward2", {"dailyRewardStatus": "Box", "argument": "3", "accessToken": T}),),
     # galaxy-marker-location-and-travel-safety: drone 9001 is one of the account's markers at the ship's star system,
@@ -795,7 +807,7 @@ DIFFERS_AFTER_FAULT = {
 # The steps whose traffic the three opt-in live refusals change (test_live_refusals_log_at_info_and_are_not_repeated).
 DIFFERS_AFTER_LIVE_REFUSALS = (
     "grabFlyingStarbux",  # one refused AddStarbux2, then no grab and no re-login
-    "speedUpBoostGauge",  # the research boost is refused, so no room or ship boost is tried
+    "speedUpBoostGauge",  # the boost is refused (the boosts are exhausted), so no other candidate is tried
     "collectDailyReward",  # refused as already collected
 )
 
@@ -830,17 +842,17 @@ class DailyRunFailureContinuationTests(NeedsHealthyBaseline):
         ship = ("POST", "/ShipService/SpeedUpShipConstructionUsingBoostGauge",
                 {"shipId": "800000501", "clientDateTime": N, "accessToken": T})
         rows = (
-            ("an errorMessage moves on to the first upgrading room",
+            ("an errorMessage moves on to the next candidate (the research fails after the rooms)",
              (("/ResearchService/SpeedUpResearchUsingBoostGauge", {"error": "Boost gauge is not full"}),),
-             (research, room_104)),
+             (room_104, room_105, research, ship)),
             ("a network failure moves on as well (urllib3 sends the research boost 11 times first)",
              (("/ResearchService/SpeedUpResearchUsingBoostGauge", {"raises": requests.ConnectionError, "times": 11}),),
-             (research,) * 11 + (room_104,)),
+             (room_104, room_105) + (research,) * 11 + (ship,)),
             ("every call failing (an empty gauge) tries each candidate once, in order",
              (("/ResearchService/SpeedUpResearchUsingBoostGauge", {"error": "Boost gauge is not full"}),
               ("/RoomService/SpeedUpRoomConstructionUsingBoostGauge", {"error": "Boost gauge is not full", "times": 2}),
               ("/ShipService/SpeedUpShipConstructionUsingBoostGauge", {"error": "Boost gauge is not full"})),
-             (research, room_104, room_105, ship)),
+             (room_104, room_105, research, ship)),
         )
         expected = baseline().traffic_by_step()
         for why, faults, boosts in rows:
@@ -858,18 +870,18 @@ class DailyRunFailureContinuationTests(NeedsHealthyBaseline):
                 assert_protocol_clean(self, fake)
 
     def test_a_boost_amount_refusal_ends_the_boost_for_the_run(self):
-        # The live errorCode 100 refusal is about the gauge itself, so no other candidate is tried (contrast the
-        # errorMessage row above, which moves on to room 104).
-        research = ("POST", "/ResearchService/SpeedUpResearchUsingBoostGauge",
-                    {"researchId": "700004", "clientDateTime": N, "accessToken": T})
+        # The live errorCode 100 refusal is about the gauge itself (the boosts are exhausted), so no other candidate
+        # is tried (contrast the errorMessage row above, which moves on).
+        room_104 = ("POST", "/RoomService/SpeedUpRoomConstructionUsingBoostGauge",
+                    {"roomId": "104", "clientDateTime": N, "accessToken": T})
         fake = FakePss(default_world(), live_refusals=("boost_gauge",), login_boost_amount="0")
         daily = run_daily(fake)
         self.assertEqual(daily.code, 0, daily.log[-2000:])
-        self.assertEqual(daily.mutations_by_step()["speedUpBoostGauge"], (research,))
-        self.assertIn("Boost gauge: the server refused the boost amount (under 5 minutes); skipping the remaining "
-                      "candidates.", daily.log)
-        self.assertIn("INFO Expected refusal from /ResearchService/SpeedUpResearchUsingBoostGauge: Boost amount has to "
-                      "be at least 5 minutes. (login values: @DailyRewardStatus=0, @FreeStarbuxReceivedToday=10, "
+        self.assertEqual(daily.mutations_by_step()["speedUpBoostGauge"], (room_104,))
+        self.assertIn("Boost gauge: the boosts are exhausted (the server refused the boost amount, under 5 minutes); "
+                      "no other candidate is tried.", daily.log)
+        self.assertIn("INFO Expected refusal from /RoomService/SpeedUpRoomConstructionUsingBoostGauge: Boost amount has "
+                      "to be at least 5 minutes. (login values: @DailyRewardStatus=0, @FreeStarbuxReceivedToday=10, "
                       "@BoostAmount=0)\n", daily.log)
         self.assertNotIn("UsingBoostGauge", "\n".join(line for line in daily.log.splitlines()
                                                       if line.startswith("ERROR ")))
@@ -1151,7 +1163,8 @@ class DailyRunVariantTests(NeedsHealthyBaseline):
         self.assertEqual(daily.mutations_by_step()["grabFlyingStarbux"], (
             ("POST", "/UserService/AddStarbux2", {"quantity": "5", "clientDateTime": N, "checksum": C,
                                                   "accessToken": T}),))  # random.randint(1, 5) under seed 5343
-        self.assertIn(("/UserService/AddStarbux2", "a348c9fab2ca97bb9150b64e8d7ee5ef"), checksums(daily.fake))
+        # the live client sends the literal placeholder checksum 0000 for this grab (2023-03-17 capture)
+        self.assertIn(("/UserService/AddStarbux2", "0000"), checksums(daily.fake))
         self.assertEqual((world.account.free_starbux_today, world.account.credits), (9, 210))  # 215 - 10 task + 5
         self.assertIn("You have collected a total of 9 starbux today.", daily.log)
         # 9 < 10, so run.py skips collectTaskReward altogether.
@@ -1171,7 +1184,7 @@ class DailyRunVariantTests(NeedsHealthyBaseline):
         login_values = "(login values: @DailyRewardStatus=0, @FreeStarbuxReceivedToday=4, @BoostAmount=0)"
         self.assertEqual(refusals, [
             f"INFO Expected refusal from /UserService/AddStarbux2: An error occurred. {login_values}",
-            "INFO Expected refusal from /ResearchService/SpeedUpResearchUsingBoostGauge: Boost amount has to be at "
+            "INFO Expected refusal from /RoomService/SpeedUpRoomConstructionUsingBoostGauge: Boost amount has to be at "
             f"least 5 minutes. {login_values}",
             f"INFO Expected refusal from /UserService/CollectDailyReward2: You already collected this reward. "
             f"{login_values}",
@@ -1187,7 +1200,7 @@ class DailyRunVariantTests(NeedsHealthyBaseline):
         self.assertEqual(daily.paths_by_step()["grabFlyingStarbux"], ("POST /UserService/AddStarbux2",))
         self.assertIn("The server refused free starbux; no more grabs this run.", daily.log)
         self.assertEqual([m[1] for m in daily.mutations_by_step()["speedUpBoostGauge"]],
-                         ["/ResearchService/SpeedUpResearchUsingBoostGauge"])
+                         ["/RoomService/SpeedUpRoomConstructionUsingBoostGauge"])
         self.assertEqual(daily.paths_by_step()["collectDailyReward"], ("POST /UserService/CollectDailyReward2",))
         self.assertIn("You have already collected the daily reward from the dropship.", daily.log)
         self.assertNotIn("You have collected the daily reward", daily.log)
