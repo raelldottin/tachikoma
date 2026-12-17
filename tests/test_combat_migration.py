@@ -22,7 +22,7 @@ from sdk.state.snapshot import AccountSnapshot, CrewMember as StateCrewMember, R
 class TestCombatMigration(unittest.TestCase):
     # Verifies: S16-R18
     def test_single_crewmember_and_room_definitions_in_combat(self):
-        root = pathlib.Path(__file__).resolve().parents[1]
+        root = pathlib.Path(os.path.abspath(__file__)).parents[1]
         combat_root = root / "sdk" / "combat"
         definitions = []
         for dirpath, _dirs, files in os.walk(combat_root):

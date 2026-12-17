@@ -1,5 +1,6 @@
 """Tests for combat ports (SPEC-16 S16-R8)."""
 
+import os
 import unittest
 from typing import Any
 
@@ -61,7 +62,7 @@ class TestCombatPorts(unittest.TestCase):
         import pathlib
 
         forbidden = {"sdk.client", "requests", "urllib", "socket", "time", "random"}
-        root = pathlib.Path(__file__).resolve().parents[1]
+        root = pathlib.Path(os.path.abspath(__file__)).parents[1]
         for rel in (
             "sdk/combat/ports/data_source.py",
             "sdk/combat/ports/compat_ledger.py",
