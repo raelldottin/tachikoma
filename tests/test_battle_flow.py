@@ -327,9 +327,10 @@ class TestBattleFlow(unittest.TestCase):
 
     def test_run_battle_end_to_end_flow(self):
         """Test complete end-to-end battle flow with mocked responses."""
-        # Mock the battle steps in sequence
+        # Mock the battle steps in sequence. getShipHp returns the server's @Hp (40, the
+        # 2026-08-08 capture ship); the live client sends 4000 on the wire (Hp x 100).
         with patch.object(self.client, "getShipHpFraction", return_value=1.0), \
-             patch.object(self.client, "getShipHp", return_value=4000), \
+             patch.object(self.client, "getShipHp", return_value=40), \
              patch.object(self.client, "rebuildAmmo", return_value=True), \
              patch.object(self.client, "heartbeat") as mock_heartbeat, \
              patch.object(self.client, "createBattle9") as mock_create, \
@@ -348,11 +349,11 @@ class TestBattleFlow(unittest.TestCase):
             # Step 3: finaliseBattle15 returns True
             mock_finalise.return_value = True
 
-            # clientHp=0 means "use actual ship HP" — getShipHp mock returns 4000
+            # clientHp=0 means "use actual ship HP" — getShipHp mock returns 40 (server units)
             result = self.client.runBattleEndToEnd(clientHp=0)
 
             self.assertTrue(result)
-            # Should use the ship's actual HP (4000 from mock), not the 0 default
+            # The live client sends Hp x 100: server Hp 40 -> clientHp 4000 on the wire
             mock_create.assert_called_once_with(clientHp=4000)
             mock_accept.assert_called_once_with(battleId="battle-12345", itemDesignId=0)
             mock_finalise.assert_called_once()

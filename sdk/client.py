@@ -3875,10 +3875,14 @@ class Client(object):
             logging.info(f'[{self.info.get("@Name", "")}] Ship HP at 100%; proceeding to battle.')
 
             # Determine actual ship HP for CreateBattle9 clientHp parameter.
-            # The official client sends the ship's current HP (e.g. 4000), not a max value.
-            # If clientHp was explicitly passed (non-zero), use it; otherwise use ship's actual HP.
-            actual_client_hp = clientHp if clientHp > 0 else self.getShipHp()
-            if actual_client_hp <= 0:
+            # The live client sends ship HP in URL units = server @Hp x 100 (2026-08-08 capture:
+            # CreateBattle9 clientHp=4000 while the server's Hp field reads 40; FinaliseBattle15
+            # attackingShipHp=2431 while the reply reads Hp="24.31").
+            # If clientHp was explicitly passed (non-zero), it is the ship's server HP too.
+            hp_server = clientHp if clientHp > 0 else self.getShipHp()
+            if hp_server > 0:
+                actual_client_hp = hp_server * 100
+            else:
                 logging.warning(f'[{self.info.get("@Name", "")}] Could not determine ship HP; defaulting to 4000')
                 actual_client_hp = 4000
             logging.info(f'[{self.info.get("@Name", "")}] Using clientHp={actual_client_hp} for battle')

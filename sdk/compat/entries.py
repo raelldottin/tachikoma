@@ -220,7 +220,8 @@ LEDGER: tuple[LedgerEntry, ...] = validate_ledger(
             "endpoint",
             "FinaliseBattle15 request: checksum = MD5(battleId + clientOutcomeType + clientEndFrame "
             "+ clientResultString + attackingShipHp + clientVersion + accessToken + checksum_key "
-            "+ savy_checksum)",
+            "+ savy_checksum) from static analysis; it does not reproduce any capture-observed "
+            "checksum, and the server still accepts finalises sent with it when the battleId is real",
             (
                 Evidence(
                     "static-analysis",
@@ -228,6 +229,20 @@ LEDGER: tuple[LedgerEntry, ...] = validate_ledger(
                     note="finaliseBattle15 comment: formula from static analysis of IL2CPP metadata.",
                 ),
                 _LIVE_BATTLE_CLAIM,
+                Evidence(
+                    "dynamically-demonstrated",
+                    "docs/experiments/live/finalise-battle15-checksum.md",
+                    observed="2026-12-16",
+                    note=(
+                        "Recomputing this formula over the 8 real client FinaliseBattle15 requests in "
+                        "the owner's 2026-08/2026-11 capture reproduces none of their checksums; a "
+                        "1.2M-candidate brute force over the request's own params (orders, subsets, "
+                        "RandomSeed, numeric token, hp variants) found no match, so the true preimage "
+                        "holds data outside the request. The server accepted the bot's finalises sent "
+                        "with this formula in 1400+ live flows (no errorMessage); its captured "
+                        "refusals all carried synthetic battleIds."
+                    ),
+                ),
             ),
             code=("sdk.client:Client.finaliseBattle15",),
         ),
