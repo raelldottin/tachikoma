@@ -97,6 +97,8 @@ jobs:
       - name: Automated day (baseline-v1, full mode)
         if: ${{ !cancelled() && steps.day.outputs.execute == 'yes' }}
         env:
+          # Retry only an explicit DeviceLogin17 throttle, never the execute command or an action.
+          TACHIKOMA_TRIAL_LOGIN_COOLDOWN: '1'
           PSS_ACCOUNT_5_EMAIL: ${{ secrets.PSS_ACCOUNT_5_EMAIL }}
           PSS_ACCOUNT_5_PASSWORD: ${{ secrets.PSS_ACCOUNT_5_PASSWORD }}
           TACHIKOMA_FLEET_SALT: ${{ secrets.TACHIKOMA_FLEET_SALT }}
