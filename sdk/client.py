@@ -1987,9 +1987,11 @@ class Client(object):
         self.request(url, "POST")
 
     def AddStarbux2(self, quantity=1):
-        from sdk.security import checksum_add_starbux2
         ts = "{0:%Y-%m-%dT%H:%M:%S}".format(DotNet.validDateTime())
-        checksum = checksum_add_starbux2(str(quantity), ts, self.accessToken)
+        # AddStarbux2 takes no real checksum: the live client sends the literal placeholder
+        # 0000 (2023-03-17 capture; the only non-MD5 checksum besides HeartBeat4's 000).
+        # An MD5 here is rejected by the server with "An error occurred." on every grab.
+        checksum = "0000"
         url = f"https://api.pixelstarships.com/UserService/AddStarbux2?quantity={quantity}&clientDateTime={ts}&checksum={checksum}&accessToken={self.accessToken}"
         r = self.request(url, "POST")
         if self._refusal(url, r, FREE_STARBUX_REFUSED):
