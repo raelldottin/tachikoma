@@ -60,7 +60,7 @@ class CaptureChecksumInputs:
     def __init__(self):
         self.output_file = None
         self.count = 0
-    
+
     def _get_output_file(self):
         if self.output_file is None:
             self.output_file = ctx.options.get("capture_file", "/tmp/pss_capture.json")
@@ -68,7 +68,7 @@ class CaptureChecksumInputs:
             with open(self.output_file, "w") as f:
                 f.write("[\n")
         return self.output_file
-    
+
     def _write_entry(self, entry_type, entry):
         output_file = self._get_output_file()
         # Pretty-print each entry on its own line
