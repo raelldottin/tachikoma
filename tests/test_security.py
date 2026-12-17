@@ -1056,5 +1056,38 @@ class TestSpeedUpTravellingChecksum(unittest.TestCase):
         self.assertTrue(all(c in "0123456789abcdef" for c in result))
 
 
+class TestAddStarbux2PlaceholderChecksum(unittest.TestCase):
+    """The live client sends a literal placeholder checksum on AddStarbux2.
+
+    A computed, token-derived MD5 is refused by the server with
+    "An error occurred." on every grab, so the endpoint must keep sending the
+    literal 0000 that the shipping client sends.
+    """
+
+    def test_add_starbux2_sends_the_literal_placeholder_checksum(self):
+        from unittest.mock import patch
+
+        class _Response:
+            text = "<UserService><AddStarbux /></UserService>"
+            content = b"<UserService><AddStarbux /></UserService>"
+
+        device = Device(language="en")
+        client = Client(device=device)
+        client.accessToken = SYNTHETIC_ACCESS_TOKEN
+        captured = {}
+
+        def fake_request(url, method, data=None):
+            captured["url"] = url
+            captured["method"] = method
+            return _Response()
+
+        with patch.object(client, "request", side_effect=fake_request):
+            client.AddStarbux2(1)
+
+        self.assertIn("/UserService/AddStarbux2", captured["url"])
+        self.assertRegex(captured["url"], r"checksum=0000(&|$)")
+        self.assertEqual(captured["method"], "POST")
+
+
 if __name__ == '__main__':
     unittest.main()
