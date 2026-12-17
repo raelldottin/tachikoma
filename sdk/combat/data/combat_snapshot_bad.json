@@ -1,0 +1,23 @@
+{
+  "data_version": "1.0.0",
+  "engine_version": "0.1.0",
+  "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "game_version": "1.0+settings.1",
+  "rooms": [
+    {
+      "cooldown_time_s": 1.0,
+      "crew_slots": 2,
+      "design_id": "railgun",
+      "name": "Railgun",
+      "power_draw": 10,
+      "reload_time_s": 5.0,
+      "shot_delay_s": 0.0,
+      "volley": 1
+    }
+  ],
+  "schema_version": "1",
+  "snapshot_id": "combat-data-bad",
+  "thresholds": {
+    "min_trophies_for_hull": null
+  }
+}
