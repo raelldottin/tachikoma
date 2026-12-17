@@ -2270,13 +2270,19 @@ class Client(object):
         return True
 
     def speedUpBoostGauge(self):
-        """Spend the boost gauge on at most one in-progress item per run.
+        """Spend the boost gauge on the items under way, each through its own endpoint.
 
-        Tries ``sdk.boost.plan_boost_gauge``'s candidates (research, then rooms, then the ship upgrade) in order
-        and stops after the first success; a failed or raising call moves on to the next, except an errorCode 100
-        refusal (boost amount under 5 minutes), which ends the boost for the rest of the run. Returns True after a
-        success and None when nothing was sped up (no candidate, every call failed as with an empty gauge, or the
-        boost was refused). Never raises.
+        The candidates come from ``sdk.boost.plan_boost_gauge`` (rooms, then research, then the ship upgrade).
+        Each kind is boosted through its own endpoint only: an upgrading room through
+        ``SpeedUpRoomConstructionUsingBoostGauge``, a research through ``SpeedUpResearchUsingBoostGauge`` and the
+        ship upgrade through ``SpeedUpShipConstructionUsingBoostGauge``; no kind ever borrows another kind's
+        endpoint.
+
+        The gauge keeps applying while it holds more than five minutes: one boost applies at most 12 hours, so a
+        large gauge is spent across several candidates. A successful or failed call moves on to the next
+        candidate; the server's errorCode 100 refusal ("Boost amount has to be at least 5 minutes.") means the
+        boosts are exhausted and ends the run's remaining candidates. Returns True after a success and None when
+        nothing was sped up. Never raises.
         """
         if self.boostGaugeRefused:
             logging.info(f"[{self.info['@Name']}] Boost gauge: refused earlier this run (boost amount under 5 minutes);"
@@ -2292,17 +2298,21 @@ class Client(object):
         speedups = {"research": self.speedUpResearchUsingBoostGauge,
                     "room": self.speedUpRoomConstructionUsingBoostGauge,
                     "ship": self.speedUpShipConstructionUsingBoostGauge}
+        sped_up = False
         for decision in decisions:
             try:
                 if speedups[decision.kind](decision.id):
-                    return True
+                    sped_up = True
+                    continue
             except Exception as e:
                 logging.warning(
                     f"[{self.info['@Name']}] Boost gauge: {decision.kind} speedup failed: {redact_secrets(str(e))}")
             if self.boostGaugeRefused:
-                logging.info(f"[{self.info['@Name']}] Boost gauge: the server refused the boost amount (under 5 "
-                             "minutes); skipping the remaining candidates.")
-                return None
+                logging.info(f"[{self.info['@Name']}] Boost gauge: the boosts are exhausted (the server refused the "
+                             "boost amount, under 5 minutes); no other candidate is tried.")
+                break
+        if sped_up:
+            return True
         logging.debug(f"[{self.info['@Name']}] Boost gauge: nothing sped up ({len(decisions)} candidates).")
         return None
 
