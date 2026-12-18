@@ -472,6 +472,8 @@ class Client(object):
     dronesCollected = {}
     dailyRewardArgument = 0
     credits = 0
+    creditsAtLogin = None  # @Credits at this run's login; infoBux diffs it (None: login never saw @Credits)
+    freeStarbuxAtLogin = None  # @FreeStarbuxReceivedToday at this run's login
     max_room_upgrades = False
     # Stops for the life of this Client instance (assignment makes an instance attribute, never a shared one).
     boostGaugeRefused = False  # set on a boost errorCode 100 refusal: speedUpBoostGauge tries nothing more
@@ -635,6 +637,14 @@ class Client(object):
                 )
             except Exception:
                 pass
+
+        # Baselines for infoBux's per-run starbux delta: the account User record seen at this login
+        # (free starbux accrue server-side from ship views; references/starbux-economy.md).
+        try:
+            self.creditsAtLogin = int(self.credits)
+        except (TypeError, ValueError):
+            self.creditsAtLogin = None
+        self.freeStarbuxAtLogin = self.freeStarbuxToday
 
         self.user = User(
             userId,
@@ -1823,6 +1833,22 @@ class Client(object):
         )
         logging.info(
             f"[{self.info['@Name']}] You have a total of {self.credits} starbux."
+        )
+        # The per-run delta makes ship-view income measurable (free counter) and separates it from purchases
+        # (balance). Free starbux accrue server-side; no request increases the grant (references/starbux-economy.md).
+        if self.creditsAtLogin is None or self.freeStarbuxAtLogin is None:
+            return
+        try:
+            balance_now = int(self.credits)
+        except (TypeError, ValueError):
+            return
+        balance_at_login = self.creditsAtLogin
+        free_now = int(self.freeStarbuxToday)
+        free_at_login = self.freeStarbuxAtLogin
+        logging.info(
+            f"[{self.info['@Name']}] Starbux delta this run: balance {balance_now - balance_at_login:+d} "
+            f"({balance_at_login} -> {balance_now}), free counter {free_now - free_at_login:+d} "
+            f"({free_at_login} -> {free_now})."
         )
 
     def collectAllResources(self):

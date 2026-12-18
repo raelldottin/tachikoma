@@ -711,6 +711,8 @@ class DailyRunGoldenTests(unittest.TestCase):
         # CollectAllResources (in upgradeRooms), before the daily reward and drone were granted.
         for line in ("[SyntheticCaptain] A total of 10 free starbux was collected today.",
                      "[SyntheticCaptain] You have a total of 210 starbux.",
+                     # login balance 1200, last client-side update (CollectAllResources in upgradeRooms) -> 210
+                     "[SyntheticCaptain] Starbux delta this run: balance -990 (1200 -> 210), free counter +0 (10 -> 10).",
                      "[SyntheticShip] === Ship Layout Analysis: SyntheticShip ===",
                      "[SyntheticShip] Ship Level: 8 | Design: 108",
                      "[SyntheticCaptain] There is a total of 40000 minerals on your ship.",
