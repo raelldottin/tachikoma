@@ -1189,8 +1189,10 @@ CATALOG: dict[str, ActionSpec] = {
             action_id="grab_flying_starbux",
             client_method="grabFlyingStarbux",
             mutating=True,
-            # Each call grabs 1-5 of the day's free starbux (the server caps the day), so run.py calls it on
-            # every loop; once per period would stop after the first small grab.
+            # The server never grants via this call: AddStarbux2 is live-refused with "An error occurred."
+            # (nothing pending to claim; free starbux accrue server-side from ship views, see
+            # references/starbux-economy.md). run.py keeps it as an opportunistic no-op on every loop and
+            # SAFE_TO_RETRY so the refusal of one attempt never blocks a later one.
             idempotency=Idempotency.SAFE_TO_RETRY,
             required_params=(),
             # Starbux is not required: it comes only from the login profile, which only the plan's snapshot

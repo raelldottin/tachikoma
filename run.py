@@ -2409,8 +2409,9 @@ def main():
             client.grabFlyingStarbux()
         except Exception as e:
             logging.error(f"grabFlyingStarbux failed: {redact_secrets(str(e))}")
-            # grabFlyingStarbux only works with mobile app running - expected to fail in CI
-            # not marking run as failed
+            # AddStarbux2 is live-refused with nothing pending to claim (references/starbux-economy.md);
+            # the refusal is logged INFO inside the grab and is not a failure. An exception here is
+            # unexpected but must not stop the run.
             pass
 
         if getattr(client, "freeStarbuxToday", 0) >= getattr(client, "freeStarbuxMax", 0):

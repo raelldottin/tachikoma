@@ -2038,5 +2038,49 @@ class FreeStarbuxRefusalTests(unittest.TestCase):
         self.assertEqual(self.add_starbux_calls(request), [])
 
 
+class InfoBuxDeltaTests(unittest.TestCase):
+    """infoBux reports the per-run starbux delta (login -> now) so ship-view income is measurable.
+
+    Free starbux accrue server-side from ship views (references/starbux-economy.md); the balance delta
+    also carries purchases (Scorched Pod, dropship crew). login() records the baselines the line diffs.
+    """
+
+    def delta_client(self, **attrs):
+        client = plain_client()
+        client.credits = attrs.get("credits", 200)
+        client.creditsAtLogin = attrs.get("creditsAtLogin", 210)
+        client.freeStarbuxToday = attrs.get("freeStarbuxToday", 2)
+        client.freeStarbuxAtLogin = attrs.get("freeStarbuxAtLogin", 1)
+        return client
+
+    def test_infobux_logs_the_starbux_delta_since_login(self):
+        with self.assertLogs(level="INFO") as logs:
+            self.delta_client().infoBux()
+        output = "\n".join(logs.output)
+        self.assertIn(
+            "[SecretCaptain] Starbux delta this run: balance -10 (210 -> 200), free counter +1 (1 -> 2).", output
+        )
+        self.assertIn("[SecretCaptain] A total of 2 free starbux was collected today.", output)
+        self.assertIn("[SecretCaptain] You have a total of 200 starbux.", output)
+
+    def test_without_a_login_baseline_only_the_totals_are_logged(self):
+        with self.assertLogs(level="INFO") as logs:
+            self.delta_client(creditsAtLogin=None, freeStarbuxAtLogin=None).infoBux()
+        output = "\n".join(logs.output)
+        self.assertNotIn("Starbux delta this run", output)
+        self.assertIn("[SecretCaptain] A total of 2 free starbux was collected today.", output)
+        self.assertIn("[SecretCaptain] You have a total of 200 starbux.", output)
+
+    def test_string_credits_still_produce_a_signed_delta(self):
+        # collectAllResources assigns @Credits raw (a str); the delta must still compute.
+        with self.assertLogs(level="INFO") as logs:
+            self.delta_client(credits="220", creditsAtLogin=210, freeStarbuxToday=2, freeStarbuxAtLogin=2).infoBux()
+        output = "\n".join(logs.output)
+        self.assertIn(
+            "[SecretCaptain] Starbux delta this run: balance +10 (210 -> 220), free counter +0 (2 -> 2).", output
+        )
+        self.assertIn("[SecretCaptain] You have a total of 220 starbux.", output)
+
+
 if __name__ == "__main__":
     unittest.main()
