@@ -56,6 +56,10 @@ EvidenceBuilder = Callable[
     [Mapping[str, Any], Mapping[str, Any], ReconciliationStatus, Optional[SnapshotDelta]], Mapping[str, Any]
 ]
 
+# Client.addResearch() returns this sentinel for the server's lab-upgrade refusal.
+LAB_UPGRADE_REQUIRED = "LAB_UPGRADE_REQUIRED"
+LAB_UPGRADE_REFUSAL_REASON = "server refused: lab upgrade required"
+
 
 @dataclass(frozen=True)
 class ActionSpec:
@@ -73,6 +77,8 @@ class ActionSpec:
     # nothing beyond an effect its postcondition can reconcile. Set explicitly, so a new safe-to-retry action
     # never becomes a live canary without that decision.
     canary_safe: bool = False
+    # Known client response sentinels for definite refusals. Values are scrubbed reasons; raw replies are not journaled.
+    definite_refusals: Optional[Mapping[str, str]] = None
 
 
 class ActionSpecError(ValueError):
@@ -1171,6 +1177,7 @@ CATALOG: dict[str, ActionSpec] = {
             preconditions=(_section_observed("research"), _research_not_started),
             postcondition=_research_started,
             expected_effect="the research state becomes Researching or Completed",
+            definite_refusals={LAB_UPGRADE_REQUIRED: LAB_UPGRADE_REFUSAL_REASON},
         ),
         ActionSpec(
             action_id="run_pvp_battle",
