@@ -100,7 +100,19 @@ The owner amended the table on 2026-11-26, after `spec14-workflow-red` froze the
 
 [Daily training and reporting](https://github.com/raelldottin/tachikoma/pull/287), [fleet training policy](https://github.com/raelldottin/tachikoma/pull/288), [reconciled daily execution](https://github.com/raelldottin/tachikoma/pull/289) and [simulator benchmarks](https://github.com/raelldottin/tachikoma/pull/290) are merged. The individual Academy start that prompted this spec ran separately. Scheduled acceptance for `training-v2` is pending.
 
+### Offline evidence
+
+- On `bacaa2791ac85554252a1ff671b2f6f414d6deab`, the full simulated workflow gate passed all 129 required traces and all 30 holdout traces. The legacy training benchmark passed at 67.261087.
+- The workflow evaluation detected 48 of 48 critical seeded defects. The separate legacy QA run detected all 703 importable mutants after the test selection was corrected. These results were measured on the respective revisions listed in the benchmark report. [Workflow evaluation and QA results](../baseline/training-benchmark.md#spec-14-workflow-evaluation-results)
+
+### G8 live-test preflight
+
+- Use a dedicated `pss5` profile with policy `training-v2`, one action slot and the enrolled identity fingerprint. Set the owner-approved authorization window and resource caps, allow only `add_training`, and confirm that `LEGACY_RUN_SKIP` includes account 5 before authorizing the first start.
+- Use a persistent local journal directory across provisioning, preview, execution and reconciliation. Run the fleet dry run with the same registry and identity salt. Confirm the intended course, its observed price, facility readiness and available funds above the approved reserve. The owner records the course start and any change to `LEGACY_RUN_SKIP` as trial interventions. [R2 intervention procedure](../experiments/r2-progression-trial.md#spec-14-live-test-on-pss5-during-the-trial)
+- The December 7 R2 trial stopped after an ambiguous research response. That run used `baseline-v1`. S14-AC5 still requires a scheduled `training-v2` start verified from a fresh roster read and a subsequent skip while the course is active. [R2 trial run](https://github.com/raelldottin/tachikoma/actions/runs/47860696088)
+
 ## Open questions and risks
 
 - Confirm how current responses identify an expired or unclaimed course, room capacity and training-based stat gains. Until a field required for eligibility can be observed reliably, skip the affected candidate.
 - Confirm the authoritative price and currency source before authorizing a paid start. Confirm where the scheduler shares and durably stores account locks, initialization state, pending attempts and operator settlements across dispatches. Live scheduling stays disabled while those prerequisites are unverified.
+- The frozen role-assignment traces use training improvements for three fixed specialist slots. S14-R1 still calls for current crew stats and ship role demand. Validate the ranking with crews that have equal training improvements and different current abilities before closing that requirement.
