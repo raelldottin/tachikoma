@@ -5,16 +5,12 @@ import unittest
 from sdk.combat.domain.errors import FitValidationError, IncompleteMetric, IncompleteResult
 from sdk.combat.domain.models import (
     CombatMetric,
-    CombatReport,
     CombatScenario,
-    CrewAssignment,
     CrewMember,
-    Room,
     RoomLoadout,
-    ShipLoadout,
     Unit,
 )
-from sdk.pvp.models import EvidenceTier, PvpInputError
+from sdk.pvp.models import PvpInputError
 
 
 class TestCombatModels(unittest.TestCase):

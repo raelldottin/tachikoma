@@ -2,7 +2,6 @@
 
 import os
 import unittest
-from typing import Any
 
 from sdk.combat.ports.data_source import DataSource
 from sdk.combat.ports.compat_ledger import CompatLedger

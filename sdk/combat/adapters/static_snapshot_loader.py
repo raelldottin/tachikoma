@@ -11,7 +11,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence, Union
+from typing import Any, Mapping, Optional
 
 try:  # Reuse the project's secret-key policy when it is available.
     from sdk.pvp.models import reject_secret_keys as _reject_secret_keys

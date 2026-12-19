@@ -2,9 +2,9 @@ from __future__ import annotations
 
 """Combat report models and serialization."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Iterable, Mapping, Optional
+from typing import Mapping
 
 try:
     from sdk.pvp.models import EvidenceTier as _PvpEvidenceTier

@@ -20,27 +20,19 @@ except Exception:  # pragma: no cover
         COMMUNITY = "COMMUNITY"
         UNKNOWN = "UNKNOWN"
 
-from sdk.combat.domain.errors import FitValidationError, IncompleteMetric
+from sdk.combat.domain.errors import IncompleteMetric
 from sdk.combat.domain.metrics import (
-    TIER_RANK,
-    _build_profile_from_ship,
-    _metric,
     _rank,
-    _room_id,
     _tier_value,
-    cadence_metric,
     calculate_combat_metrics,
-    damage_reduction_metric,
-    dodge_evasion_metric,
     normalize_scenario,
     normalize_ship,
-    room_reload_metric,
 )
 
 try:
-    from sdk.combat.reporting.combat_report import CombatReport, CombatMetric
+    from sdk.combat.reporting.combat_report import CombatReport
 except Exception:  # pragma: no cover
-    from sdk.combat.domain.models import CombatReport, CombatMetric
+    from sdk.combat.domain.models import CombatReport
 
 try:
     from sdk.combat.domain.models import ShipLoadout, CombatScenario, Unit

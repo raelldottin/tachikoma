@@ -7,7 +7,7 @@ performs no I/O, imports no client, and reads no environment or clock.
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable

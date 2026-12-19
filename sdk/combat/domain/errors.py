@@ -6,7 +6,7 @@ Pure dataclasses and exceptions. No I/O, no network, no clock/RNG/env access.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from sdk.pvp.models import EvidenceTier, PvpInputError, reject_secret_keys
 

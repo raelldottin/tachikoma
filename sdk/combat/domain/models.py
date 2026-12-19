@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Iterable, Mapping, Optional, Tuple, Union
+from typing import Any, Mapping, Optional, Tuple
 
 from sdk.combat.domain.errors import (
     CombatImportError,

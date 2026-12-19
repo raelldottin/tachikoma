@@ -13,7 +13,7 @@ import ast
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Optional, Union
+from typing import Mapping
 
 
 ROOT = Path(os.path.abspath(__file__)).parent.parent

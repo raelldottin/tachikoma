@@ -6,7 +6,6 @@ from sdk.combat.adapters.compat_ledger_adapter import CompatLedgerAdapter
 from sdk.combat.compat.evidence import (
     EvidenceTier,
     TIER_ORDER,
-    TIER_RANK,
     coerce_tier,
     minimum_evidence_tier,
     tier_rank,

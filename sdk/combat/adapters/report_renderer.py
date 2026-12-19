@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from typing import Any, Optional
 
 try:
     from sdk.combat.ports.report_sink import ReportSink as _PortReportSink
