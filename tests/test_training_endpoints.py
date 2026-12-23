@@ -377,6 +377,10 @@ class TestFinishTraining(EndpointCase):
 
 
 class TestUpgradeCharacter(EndpointCase):
+    def setUp(self):
+        super().setUp()
+        self.client.gasTotal = 1000000
+
     def test_request_shape(self):
         self.serve(reply(b"<CharacterService><UpgradeCharacter/></CharacterService>"))
         self.client.upgradeCharacter("501")
@@ -406,6 +410,11 @@ class TestUpgradeCharacter(EndpointCase):
                 self.assertIs(self.client.upgradeCharacter(value), False)
         request.assert_not_called()
 
+    def test_refuses_when_not_enough_gas_without_a_request(self):
+        self.client.gasTotal = 0
+        request = self.refuse_requests()
+        self.assertFalse(self.client.upgradeCharacter("501"))
+        request.assert_not_called()
 
 ACTIVATED = b'<ItemService><ActivateItem3><Item ItemId="5" Quantity="0"/></ActivateItem3></ItemService>'
 SHIP_ITEMS = {"ItemService": {"ListItemsOfAShip": {"Items": {"Item": [

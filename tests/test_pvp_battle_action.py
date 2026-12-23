@@ -56,7 +56,8 @@ class FakeBattleClient:
         self.battle_id = battle_id
         # A ListPvPBattles2 response read after the battle (xmltodict shape), or None for no read.
         self.battles_after = battles_after
-        # False mimics Client.createBattle9 replacing its result when no battle id could be read from it.
+        # False mimics a client that replaced its create result without a readable battle id. Client.createBattle9
+        # no longer does (tests/test_battle_flow.py pins that), but the catalog must still not trust such an id.
         self.id_extracted = id_extracted
         self.calls = 0
         self.user = SimpleNamespace(id="USER-A")

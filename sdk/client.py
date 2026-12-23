@@ -25,10 +25,11 @@ from .security import (
 )
 from .dotnet import DotNet
 from .redaction import redact_secrets, safe_log_message  # noqa: F401
+from .dropship import BOX as BOX_REWARD, COMMON_CREW as COMMON_CREW_REWARD, Skip as DropshipSkip, plan_mineral_crew, reward_taken
 from .execution.training import run_training
 from .training.parse import parse_research_family_levels, research_course
 from .boost import plan_boost_gauge
-from .dropship import BOX as BOX_REWARD, COMMON_CREW as COMMON_CREW_REWARD, Skip as DropshipSkip, plan_mineral_crew, reward_taken
+from .state.profile_reads import int_or_none, user_record
 from .construction import (
     advanced_engineering_level,
     construction_capacity,
@@ -77,6 +78,10 @@ ROOM_UPGRADE_BLOCKERS = (
 PLACE_REPLY_TEXT_LIMIT = 300
 PLACE_REPLY_ELEMENT_LIMIT = 12
 PLACE_REPLY_MESSAGE_LIMIT = 3
+# Owner rule: FinaliseBattle15 is sent only BATTLE_FINALISE_WAIT_SECONDS after a successful AcceptBattle5, with a
+# forced HeartBeat4 about every BATTLE_WAIT_HEARTBEAT_SECONDS during that wait (the official client's cadence).
+BATTLE_FINALISE_WAIT_SECONDS = 300
+BATTLE_WAIT_HEARTBEAT_SECONDS = 60
 
 
 def place_room_reply(response) -> dict:
@@ -468,6 +473,92 @@ class Client(object):
     mineralTotal = 0
     gasTotal = 0
     mineralIncrease = 0
+
+    # Gas cost tables for crew upgrades, indexed by the crew member's current level.
+    CREW_GAS_COSTS = [
+        0,
+        0,
+        17,
+        33,
+        65,
+        130,
+        325,
+        650,
+        1300,
+        3200,
+        6500,
+        9700,
+        13000,
+        19500,
+        26000,
+        35700,
+        43800,
+        52000,
+        61700,
+        71500,
+        84500,
+        104000,
+        117000,
+        130000,
+        156000,
+        175000,
+        201000,
+        227000,
+        253000,
+        279000,
+        312000,
+        351000,
+        383000,
+        422000,
+        468000,
+        507000,
+        552000,
+        604000,
+        650000,
+        715000,
+    ]
+    LEGENDARY_CREW_GAS_COSTS = [
+        0,
+        130000,
+        162500,
+        195000,
+        227500,
+        260000,
+        292500,
+        325000,
+        357500,
+        390000,
+        422500,
+        455000,
+        487500,
+        520000,
+        552500,
+        585000,
+        617500,
+        650000,
+        682500,
+        715000,
+        747500,
+        780000,
+        812500,
+        845000,
+        877500,
+        910000,
+        942000,
+        975000,
+        1007500,
+        1040000,
+        1072500,
+        1105000,
+        1137500,
+        1170000,
+        1202500,
+        1235000,
+        1267500,
+        1300000,
+        1332500,
+        1365000,
+    ]
     gasIncrease = 0
     dronesCollected = {}
     dailyRewardArgument = 0
@@ -477,6 +568,9 @@ class Client(object):
     boostGaugeRefused = False  # set on a boost errorCode 100 refusal: speedUpBoostGauge tries nothing more
     freeStarbuxRefused = False  # set on the AddStarbux2 "An error occurred." refusal: no more free-starbux grabs
     upgradeShipReply = None  # the sanitized summary of the last UpgradeShip reply
+    lastBattleId: str | None = None  # the battleId the last CreateBattle9 gave; runBattleEndToEnd resets it before each battle
+    # (trophies before, trophies after) the last runBattleEndToEnd, each None when unread or unreadable
+    lastBattleTrophies: tuple[int | None, int | None] = (None, None)
     training_journal = None  # where manageTraining journals (None: an in-memory journal for the run)
     training_account_alias = "legacy"  # the account alias manageTraining's journal events carry
     info = {"@Name": ""}
@@ -821,6 +915,36 @@ class Client(object):
         """
         self.accessToken = None
         return self.create_device_session()
+
+    def readTrophies(self) -> int | None:
+        """The account's current trophies from a fresh login (DeviceLogin17 with the refresh token), or None.
+
+        None when the device has no refresh token (a guest login would replace the account session), when the login
+        fails or raises, or when the login User record has no whole-number @Trophy. A failed login never falls back to
+        the previous self.info. Each call is one extra DeviceLogin17 and rotates the session token, so each battle of
+        runBattleEndToEnd performs two extra logins (trophies before and after). Whenever the login leaves no token
+        (a failure, an exception or a KeyboardInterrupt), the previous token is put back so the rest of the run keeps
+        its session. KeyboardInterrupt is never caught: it propagates after the token is put back.
+        """
+        if not getattr(self.device, "refreshToken", None):
+            logging.warning("Cannot read trophies: no refresh token (a fresh login would be a guest session).")
+            return None
+        previous_token = self.accessToken
+        try:
+            ok = self.exchange_refresh_token()
+        except Exception as e:
+            logging.warning(f"Trophy read failed: the fresh login raised: {redact_secrets(str(e))}")
+            ok = False
+        finally:
+            if not self.accessToken:
+                self.accessToken = previous_token
+        if not ok:
+            logging.warning("Trophy read failed: the fresh login did not succeed.")
+            return None
+        value = int_or_none((user_record(self.info) or {}).get("@Trophy"))
+        if value is None:
+            logging.warning("Trophy read failed: the login record has no readable @Trophy.")
+        return value
 
     @staticmethod
     def _client_datetime_utc() -> str:
@@ -1422,14 +1546,79 @@ class Client(object):
         )
         return result.readable
 
-    def upgradeCharacter(self, characterId) -> bool:
-        """POST UpgradeCharacter; True only for a parsed ``CharacterService/UpgradeCharacter`` reply without an error."""
+    def upgradeCharacter(self, characterId, gasCost=None, gas_cost=None, **kwargs) -> bool:
+        """POST UpgradeCharacter; True only for a parsed ``CharacterService/UpgradeCharacter`` reply without an error.
+
+        The ship must have enough gas to perform the upgrade: when a gas cost is known (passed in or
+        derivable from the loaded character/design data) the endpoint is only called when
+        ``gasCost <= self.gasTotal``. A ship with no gas at all is treated as unable to upgrade.
+        """
         character_id = _game_id(characterId)
         if character_id is None:
             logging.error("upgradeCharacter refused: the character id is not a positive integer.")
             return False
+
+        cost = gasCost if gasCost is not None else gas_cost
+        if cost is None:
+            cost = kwargs.get("gas") if kwargs.get("gas") is not None else kwargs.get("cost")
+        if cost is None:
+            cost = self._character_upgrade_gas_cost(character_id)
+
+        try:
+            gas_available = int(self.gasTotal)
+        except (ValueError, TypeError):
+            gas_available = 0
+        if cost is not None:
+            try:
+                if int(cost) > gas_available:
+                    logging.info(
+                        f"[{self.info.get('@Name', '')}] Not enough gas for UpgradeCharacter: "
+                        f"need {cost}, have {self.gasTotal}."
+                    )
+                    return False
+            except (ValueError, TypeError):
+                pass
+        elif gas_available <= 0:
+            logging.info(
+                f"[{self.info.get('@Name', '')}] Not enough gas for UpgradeCharacter: "
+                f"have {self.gasTotal}."
+            )
+            return False
+
         url = f"{self.baseUrl}/CharacterService/UpgradeCharacter?characterId={character_id}&accessToken={self.accessToken}"
         return self._call(url, "POST", "CharacterService", ("UpgradeCharacter",))[1] is not None
+
+    def _character_upgrade_gas_cost(self, character_id):
+        """Return the gas cost for upgrading ``character_id`` from the loaded data, or None."""
+        try:
+            characters = _extract_collection(getattr(self, "allCharactersOfUser", {}), "Character")
+            designs = _extract_collection(getattr(self, "allCharacterDesigns", {}), "CharacterDesign")
+        except Exception:
+            return None
+        design_by_id = {}
+        for design in designs:
+            if isinstance(design, dict):
+                design_by_id[design.get("@CharacterDesignId")] = design
+        for character in characters:
+            if not isinstance(character, dict):
+                continue
+            if _game_id(character.get("@CharacterId")) != character_id:
+                continue
+            try:
+                level = int(character.get("@Level", 0))
+            except (ValueError, TypeError):
+                return None
+            design = design_by_id.get(character.get("@CharacterDesignId"), {}) or {}
+            rarity = design.get("@Rarity", "")
+            table = (
+                self.LEGENDARY_CREW_GAS_COSTS
+                if rarity == "Legendary"
+                else self.CREW_GAS_COSTS
+            )
+            if 0 <= level < len(table):
+                return table[level]
+            return None
+        return None
 
     def upgradeCharacters(self):
         try:
@@ -1902,8 +2091,6 @@ class Client(object):
             if isinstance(live_ops, dict) and "@DailyRewardArgument" in live_ops:
                 self.dailyRewardArgument = live_ops["@DailyRewardArgument"]
 
-            # @DailyRewardStatus is a bit mask (sdk/dropship.py): the box is taken when its bit is set, whatever else
-            # (the dropship crew, a cargo slot) was taken too.
             if reward_taken(self.info.get("@DailyRewardStatus"), BOX_REWARD):
                 logging.info(
                     f"[{self.info.get('@Name', '')}] Daily reward already collected today."
@@ -2040,11 +2227,9 @@ class Client(object):
         self.request(url, "POST")
 
     def AddStarbux2(self, quantity=1):
+        from sdk.security import checksum_add_starbux2
         ts = "{0:%Y-%m-%dT%H:%M:%S}".format(DotNet.validDateTime())
-        # AddStarbux2 takes no real checksum: the live client sends the literal placeholder
-        # 0000 (2023-03-17 capture; the only non-MD5 checksum besides HeartBeat4's 000).
-        # An MD5 here is rejected by the server with "An error occurred." on every grab.
-        checksum = "0000"
+        checksum = checksum_add_starbux2(str(quantity), ts, self.accessToken)
         url = f"https://api.pixelstarships.com/UserService/AddStarbux2?quantity={quantity}&clientDateTime={ts}&checksum={checksum}&accessToken={self.accessToken}"
         r = self.request(url, "POST")
         if self._refusal(url, r, FREE_STARBUX_REFUSED):
@@ -2325,19 +2510,13 @@ class Client(object):
         return True
 
     def speedUpBoostGauge(self):
-        """Spend the boost gauge on the items under way, each through its own endpoint.
+        """Spend the boost gauge on at most one in-progress item per run.
 
-        The candidates come from ``sdk.boost.plan_boost_gauge`` (rooms, then research, then the ship upgrade).
-        Each kind is boosted through its own endpoint only: an upgrading room through
-        ``SpeedUpRoomConstructionUsingBoostGauge``, a research through ``SpeedUpResearchUsingBoostGauge`` and the
-        ship upgrade through ``SpeedUpShipConstructionUsingBoostGauge``; no kind ever borrows another kind's
-        endpoint.
-
-        The gauge keeps applying while it holds more than five minutes: one boost applies at most 12 hours, so a
-        large gauge is spent across several candidates. A successful or failed call moves on to the next
-        candidate; the server's errorCode 100 refusal ("Boost amount has to be at least 5 minutes.") means the
-        boosts are exhausted and ends the run's remaining candidates. Returns True after a success and None when
-        nothing was sped up. Never raises.
+        Tries ``sdk.boost.plan_boost_gauge``'s candidates (research, then rooms, then the ship upgrade) in order
+        and stops after the first success; a failed or raising call moves on to the next, except an errorCode 100
+        refusal (boost amount under 5 minutes), which ends the boost for the rest of the run. Returns True after a
+        success and None when nothing was sped up (no candidate, every call failed as with an empty gauge, or the
+        boost was refused). Never raises.
         """
         if self.boostGaugeRefused:
             logging.info(f"[{self.info['@Name']}] Boost gauge: refused earlier this run (boost amount under 5 minutes);"
@@ -2353,21 +2532,17 @@ class Client(object):
         speedups = {"research": self.speedUpResearchUsingBoostGauge,
                     "room": self.speedUpRoomConstructionUsingBoostGauge,
                     "ship": self.speedUpShipConstructionUsingBoostGauge}
-        sped_up = False
         for decision in decisions:
             try:
                 if speedups[decision.kind](decision.id):
-                    sped_up = True
-                    continue
+                    return True
             except Exception as e:
                 logging.warning(
                     f"[{self.info['@Name']}] Boost gauge: {decision.kind} speedup failed: {redact_secrets(str(e))}")
             if self.boostGaugeRefused:
-                logging.info(f"[{self.info['@Name']}] Boost gauge: the boosts are exhausted (the server refused the "
-                             "boost amount, under 5 minutes); no other candidate is tried.")
-                break
-        if sped_up:
-            return True
+                logging.info(f"[{self.info['@Name']}] Boost gauge: the server refused the boost amount (under 5 "
+                             "minutes); skipping the remaining candidates.")
+                return None
         logging.debug(f"[{self.info['@Name']}] Boost gauge: nothing sped up ({len(decisions)} candidates).")
         return None
 
@@ -2835,8 +3010,12 @@ class Client(object):
             return False
         return True
 
-    def rebuildAmmo(self):
+    def rebuildAmmo(self) -> bool:
         """Restock ammo, android, craft, module, and charge items.
+
+        The categories are sent in order. Returns True only when every RebuildAmmo3 succeeded; the first refused
+        category (for example "Not enough resources."), HTTP error or unreadable reply stops the rearm (no further
+        RebuildAmmo3 is sent) and makes it False, so a battle never starts on a ship that was not fully rearmed.
 
         Uses RebuildAmmo3 with checksum derived from configuration values.
         Requires checksum_key and savy_checksum configuration settings.
@@ -2886,8 +3065,12 @@ class Client(object):
             url = f"{self.baseUrl}/RoomService/RebuildAmmo3?ammoCategory={ammoCategory}&clientDateTime={ts}&checksum={checksum}&accessToken={self.accessToken}"
             logging.debug(redact_secrets(f"{url=}"))
             r = self.request(url, "POST")
-            if "errorMessage=" in r.text:
-                logging.warning(f'[{self.info["@Name"]}] RebuildAmmo3 {ammoCategory} failed: {r.text[:200]}')
+            if _parse_reply(r) is None:
+                body = getattr(r, "text", "") or ""
+                logging.warning(f'[{self.info["@Name"]}] RebuildAmmo3 {ammoCategory} failed: {body[:200]}')
+                logging.warning(f'[{self.info["@Name"]}] Rearm incomplete: RebuildAmmo3 refused for {ammoCategory}; '
+                                'no further category is sent.')
+                return False
         return True
 
     def updateMarkerMovement(self, marker_id: str) -> bool:
@@ -3558,31 +3741,40 @@ class Client(object):
         post_data = f"clientDateTime={ts}&checksum={checksum}&accessToken={self.accessToken}"
         logging.debug(redact_secrets(f"{url=}"))
         r = self.request(url, "POST", data=post_data)
-        if r and "errorMessage=" in r.text:
-            logging.warning(f'[{self.info["@Name"]}] CreateBattle9 failed: {r.text[:200]}')
+        parsed = _parse_reply(r)
+        if parsed is None:
+            body = getattr(r, "text", "") or ""
+            logging.warning(f'[{self.info["@Name"]}] CreateBattle9 failed: {body[:200]}')
             return False
 
-        if r:
-            self.createBattle9Result = xmltodict.parse(r.content, xml_attribs=True)
-            # Log the raw response for debugging
-            logging.debug(f'[{self.info["@Name"]}] CreateBattle9 response: {redact_secrets(r.text[:300])}')
-            # Extract battleId from response for subsequent calls.
-            # The server returns <CreateBattle> not <CreateBattle9> as the wrapper element,
-            # so we try both keys. (Verified against live CI run 31656147771.)
-            battle_service = self.createBattle9Result.get("BattleService", {})
-            battle_wrapper = (
-                battle_service.get("CreateBattle9")
-                or battle_service.get("CreateBattle")
-                or {}
-            )
-            try:
-                battle_id = battle_wrapper["Battle"]["@BattleId"]
-                self.lastBattleId = battle_id
-                logging.info(f'[{self.info["@Name"]}] Created battle: {battle_id}')
-            except (KeyError, TypeError) as e:
-                logging.warning(f'[{self.info["@Name"]}] Could not extract BattleId: {e}. Response structure: {redact_secrets(str(self.createBattle9Result)[:200])}')
-            return True
-        return False
+        # Log the raw response for debugging
+        logging.debug(f'[{self.info["@Name"]}] CreateBattle9 response: {redact_secrets(r.text[:300])}')
+        # createBattle9Result is assigned only once the battleId is validated: the fleet catalog
+        # (sdk/actions/catalog.py) reads a replaced createBattle9Result as the "battle-created" evidence tier.
+        # Extract battleId from response for subsequent calls.
+        # The server returns <CreateBattle> not <CreateBattle9> as the wrapper element,
+        # so we try both keys. (Verified against live CI run 31656147771.) A bare CreateBattle root is read too.
+        battle_service = parsed.get("BattleService") or {}
+        if not isinstance(battle_service, dict):
+            battle_service = {}
+        battle_wrapper = (
+            battle_service.get("CreateBattle9")
+            or battle_service.get("CreateBattle")
+            or parsed.get("CreateBattle")
+            or {}
+        )
+        try:
+            battle_id = battle_wrapper["Battle"]["@BattleId"]
+        except (KeyError, TypeError) as e:
+            logging.warning(f'[{self.info["@Name"]}] Could not extract BattleId: {e}. Response structure: {redact_secrets(str(parsed)[:200])}; treating CreateBattle9 as failed')
+            return False
+        if not battle_id or str(battle_id) == "0":
+            logging.warning(f'[{self.info["@Name"]}] Could not extract BattleId: {battle_id!r} is not a battle. Response structure: {redact_secrets(str(parsed)[:200])}; treating CreateBattle9 as failed')
+            return False
+        self.createBattle9Result = parsed
+        self.lastBattleId = battle_id
+        logging.info(f'[{self.info["@Name"]}] Created battle: {battle_id}')
+        return True
 
     def acceptBattle5(self, battleId: str, itemDesignId: int = 0) -> bool:
         """Accept a battle using the AcceptBattle5 endpoint.
@@ -3614,6 +3806,10 @@ class Client(object):
         if not self.accessToken:
             raise ConfigurationError("AcceptBattle5 requires accessToken (must be logged in)")
 
+        if not battleId or str(battleId) == "0":
+            logging.warning(f'[{self.info["@Name"]}] AcceptBattle5 not sent: no valid battleId.')
+            return False
+
         ts = "{0:%Y-%m-%dT%H:%M:%S}".format(DotNet.validDateTime())
         # AcceptBattle5 checksum: accessToken + battleId + clientDateTime + savy_checksum
         # No itemDesignId, no checksum_key
@@ -3626,14 +3822,13 @@ class Client(object):
         post_data = f"battleId={battleId}&itemDesignId={itemDesignId}&clientDateTime={ts}&checksum={checksum}&accessToken={self.accessToken}"
         logging.debug(redact_secrets(f"{url=}"))
         r = self.request(url, "POST", data=post_data)
-        if r and "errorMessage=" in r.text:
-            logging.warning(f'[{self.info["@Name"]}] AcceptBattle5 failed: {r.text[:200]}')
+        parsed = _parse_reply(r)
+        if parsed is None:
+            body = getattr(r, "text", "") or ""
+            logging.warning(f'[{self.info["@Name"]}] AcceptBattle5 failed: {body[:200]}')
             return False
-
-        if r:
-            self.acceptBattle5Result = xmltodict.parse(r.content, xml_attribs=True)
-            return True
-        return False
+        self.acceptBattle5Result = parsed
+        return True
 
     def createStarBattle5(self, clientHp: int, searchNumber: int = 0, value: int = 0) -> bool:
             """Create a star battle (PvP matchmaking).
@@ -3781,6 +3976,10 @@ class Client(object):
                 "values compatible with the installed game version."
             )
 
+        if not battleId or str(battleId) == "0":
+            logging.warning(f'[{self.info["@Name"]}] FinaliseBattle15 not sent: no valid battleId.')
+            return False
+
         ts = "{0:%Y-%m-%dT%H:%M:%S}".format(DotNet.validDateTime())
         # FinaliseBattle15 checksum (from static analysis of IL2CPP metadata):
         # preimage = battleId + clientOutcomeType + clientEndFrame + clientResultString + attackingShipHp + clientVersion + accessToken + checksumKey
@@ -3810,13 +4009,13 @@ class Client(object):
         )
         logging.debug(redact_secrets(f"{url=}"))
         r = self.request(url, "POST")
-        if r and "errorMessage=" in r.text:
-            logging.warning(f'[{self.info["@Name"]}] FinaliseBattle15 failed: {r.text[:200]}')
+        parsed = _parse_reply(r)
+        if parsed is None:
+            body = getattr(r, "text", "") or ""
+            logging.warning(f'[{self.info["@Name"]}] FinaliseBattle15 failed: {body[:200]}')
             return False
-        
-        if r:
-            self.finaliseBattle15Result = xmltodict.parse(r.content, xml_attribs=True)
-            logging.info(f'[{self.info["@Name"]}] Battle finalised successfully: {battleId}')
+        self.finaliseBattle15Result = parsed
+        logging.info(f'[{self.info["@Name"]}] Battle finalised successfully: {battleId}')
         return True
 
     def getShipHpFraction(self) -> float:
@@ -3897,101 +4096,397 @@ class Client(object):
         except (KeyError, TypeError, ValueError):
             return -1
 
-    def runBattleEndToEnd(self, clientHp: int = 0) -> bool:
-            """Execute a complete ship battle end-to-end.
+    def runBattleEndToEnd(self, clientHp: int = 0, sleep=None, clock=None) -> bool:
+        """Execute one complete ship battle end-to-end. Each battle takes at least BATTLE_FINALISE_WAIT_SECONDS.
 
-            Flow:
-            0. Pre-flight: only start if ship HP is 100%
-            1. Pre-flight: rearm ship (restock ammo)
-            2. CreateBattle9 - initiate battle matchmaking (older API used by game client)
-            3. AcceptBattle5 - accept the battle
-            4. FinaliseBattle15 - finalize battle with server
+        Flow, stopping at the first step that fails (nothing more is sent after it):
+        1. Ship HP must be 100%, from a fresh GetShipByUserId read (never the cached ship). A failed read: no battle.
+        2. Trophies before the battle, from a fresh login (readTrophies). Unreadable: no battle.
+        3. Rearm (rebuildAmmo). The first refused RebuildAmmo3 category stops the rearm: no battle (CreateBattle9 is
+           never sent).
+        4. HeartBeat4 (forced), then CreateBattle9. A refusal, or a reply without a battleId: stop. No placeholder or
+           earlier battleId is ever sent.
+        5. AcceptBattle5. A refusal: stop, with no wait and no FinaliseBattle15.
+        6. Wait BATTLE_FINALISE_WAIT_SECONDS after the successful AcceptBattle5, with a forced HeartBeat4 about every
+           BATTLE_WAIT_HEARTBEAT_SECONDS. Ctrl+C (KeyboardInterrupt) here sends no FinaliseBattle15: a WARNING says the
+           battle was left unfinalised and the KeyboardInterrupt propagates to the caller.
+        7. FinaliseBattle15.
+        8. Trophies after the battle (also when FinaliseBattle15 failed, since the battle may still have counted).
 
-            This uses the checksum formulas derived from static analysis of the IL2CPP binary
-            and verified against the universal checksum pattern across all PSS endpoints.
-            HeartBeat4 is sent periodically (every ~60s) during the flow, matching official client.
-            """
-            logging.info(f'[{self.info.get("@Name", "")}] Starting end-to-end battle flow...')
+        self.lastBattleTrophies holds (before, after) for the caller (None for an unread or unreadable value); both are
+        logged at INFO. Returns True only when CreateBattle9, AcceptBattle5 and FinaliseBattle15 all succeeded.
 
-            # Step 0: Pre-flight - only battle at full ship HP
-            hp_fraction = self.getShipHpFraction()
-            if hp_fraction < 0:
-                logging.warning(
-                    f'[{self.info.get("@Name", "")}] Ship HP unavailable; cannot confirm 100%. Aborting battle.'
-                )
-                return False
-            if hp_fraction < 1.0:
-                logging.info(
-                    f'[{self.info.get("@Name", "")}] Ship HP at {hp_fraction:.0%}; not 100%. Skipping battle.'
-                )
-                return False
-            logging.info(f'[{self.info.get("@Name", "")}] Ship HP at 100%; proceeding to battle.')
+        ``sleep`` and ``clock`` default to time.sleep and time.monotonic, looked up at call time (tests and FakePss
+        replace them). The wait ends by the clock, so a sleep that returns early never shortens it.
 
-            # Determine actual ship HP for CreateBattle9 clientHp parameter.
-            # The live client sends ship HP in URL units = server @Hp x 100 (2026-08-08 capture:
-            # CreateBattle9 clientHp=4000 while the server's Hp field reads 40; FinaliseBattle15
-            # attackingShipHp=2431 while the reply reads Hp="24.31").
-            # If clientHp was explicitly passed (non-zero), it is the ship's server HP too.
-            hp_server = clientHp if clientHp > 0 else self.getShipHp()
-            if hp_server > 0:
-                actual_client_hp = hp_server * 100
-            else:
-                logging.warning(f'[{self.info.get("@Name", "")}] Could not determine ship HP; defaulting to 4000')
-                actual_client_hp = 4000
-            logging.info(f'[{self.info.get("@Name", "")}] Using clientHp={actual_client_hp} for battle')
+        The checksum formulas come from static analysis of the IL2CPP binary and are verified against captures.
+        """
+        sleep = sleep or time.sleep
+        clock = clock or time.monotonic
+        name = self.info.get("@Name", "")
+        self.lastBattleId = None
+        self.lastBattleTrophies = (None, None)
+        logging.info(f'[{name}] Starting end-to-end battle flow...')
 
-            # Step 1: Pre-flight - rearm ship (restock all ammo categories)
-            logging.info(f'[{self.info.get("@Name", "")}] Rearming ship before battle...')
-            if not self.rebuildAmmo():
-                logging.error(f'[{self.info.get("@Name", "")}] Failed to rearm ship; aborting battle.')
-                return False
-            logging.info(f'[{self.info.get("@Name", "")}] Ship rearmed successfully.')
+        # Step 1: Pre-flight - only battle at full ship HP, judged on a fresh ship read (a cached ship may predate the
+        # damage of an earlier battle in this run)
+        try:
+            ship_read = self.getShipByUserId()
+        except Exception as e:
+            logging.warning(f'[{name}] Could not read the ship: {redact_secrets(str(e))}; cannot confirm 100% HP. '
+                            'Aborting battle.')
+            return False
+        if not ship_read:
+            logging.warning(f'[{name}] Could not read the ship; cannot confirm 100% HP. Aborting battle.')
+            return False
+        hp_fraction = self.getShipHpFraction()
+        if hp_fraction < 0:
+            logging.warning(f'[{name}] Ship HP unavailable; cannot confirm 100%. Aborting battle.')
+            return False
+        if hp_fraction < 1.0:
+            logging.info(f'[{name}] Ship HP at {hp_fraction:.0%}; not 100%. Skipping battle.')
+            return False
+        logging.info(f'[{name}] Ship HP at 100%; proceeding to battle.')
 
-            # Step 2: Create battle using CreateBattle9 (older API used by game client)
-            # Send heartbeat before CreateBattle9 to ensure session is active
-            # Force=True because we just authenticated and lastHeartBeat may be stale
-            self.heartbeat(force=True)
-            battle_created = self.createBattle9(clientHp=actual_client_hp)
-            if not battle_created:
-                logging.warning(f'[{self.info.get("@Name", "")}] CreateBattle9 failed, but continuing with battle flow...')
+        # Determine actual ship HP for CreateBattle9 clientHp parameter.
+        # The official client sends the ship's current HP (e.g. 4000), not a max value.
+        # If clientHp was explicitly passed (non-zero), use it; otherwise use ship's actual HP.
+        actual_client_hp = clientHp if clientHp > 0 else self.getShipHp()
+        if actual_client_hp <= 0:
+            logging.warning(f'[{name}] Could not determine ship HP; defaulting to 4000')
+            actual_client_hp = 4000
+        logging.info(f'[{name}] Using clientHp={actual_client_hp} for battle')
 
-            battleId = getattr(self, "lastBattleId", None)
-            if not battleId:
-                # Try to use a dummy battleId to continue the flow
-                battleId = "0"
-                logging.warning(f'[{self.info.get("@Name", "")}] No battleId from CreateBattle9, using dummy battleId={battleId} to continue flow')
-            else:
-                logging.info(f'[{self.info.get("@Name", "")}] Battle created: {battleId}')
+        # Step 2: trophies before the battle (after the HP gate: no login is spent on a battle that is skipped)
+        before = self.readTrophies()
+        self.lastBattleTrophies = (before, None)
+        if before is None:
+            logging.warning(f"[{name}] Could not read the account's trophies before the battle; "
+                            "not starting the battle.")
+            return False
+        if before <= 0:
+            logging.info(f"[{name}] Trophy count is not positive ({before}); not starting the battle.")
+            return False
+        logging.info(f'[{name}] Trophies before the battle: {before}')
 
-            # Step 3: Accept battle
-            # Send heartbeat to keep session alive during battle
-            self.heartbeat()
-            battle_accepted = self.acceptBattle5(battleId=battleId, itemDesignId=0)
-            if not battle_accepted:
-                logging.warning(f'[{self.info.get("@Name", "")}] AcceptBattle5 failed, but continuing...')
+        # Step 3: rearm ship (restock all ammo categories); any refused category aborts the battle
+        logging.info(f'[{name}] Rearming ship before battle...')
+        if not self.rebuildAmmo():
+            logging.error(f'[{name}] Failed to rearm ship; aborting battle.')
+            return False
+        logging.info(f'[{name}] Ship rearmed successfully.')
 
-            logging.info(f'[{self.info.get("@Name", "")}] Battle accept attempted')
+        # Step 4: create the battle. Force=True: we just authenticated and lastHeartBeat may be stale.
+        self.heartbeat(force=True)
+        if not self.createBattle9(clientHp=actual_client_hp):
+            logging.warning(f'[{name}] CreateBattle9 failed; stopping this battle (nothing more is sent).')
+            return False
+        battle_id = self.lastBattleId
+        if not battle_id or str(battle_id) == "0":
+            logging.warning(f'[{name}] CreateBattle9 gave no battleId; stopping this battle (nothing more is sent).')
+            return False
+        logging.info(f'[{name}] Battle created: {battle_id}')
 
-            # Step 4: Finalise battle
-            # Send heartbeat before finalising
-            self.heartbeat()
-            # Parameters verified against mitmproxy capture:
-            # - clientEndFrame: real client sends 2400-2600 (battle frame count); use 2428
-            # - clientResultString: real client sends empty string ""
-            # - attackingShipHp: real client sends actual ship HP (e.g. 4000); use our actual_client_hp
-            battle_finalised = self.finaliseBattle15(
-                battleId=battleId,
-                clientOutcomeType=1,
-                clientEndFrame=2428,
-                clientResultString="",
-                attackingShipHp=actual_client_hp,
-                clientVersion="0.999.59",
-            )
-            if not battle_finalised:
-                logging.warning(f'[{self.info.get("@Name", "")}] FinaliseBattle15 failed')
+        # Filter: only attack difficulty of even or lower ships
+        if not self._battle_difficulty_ok():
+            logging.info(f'[{name}] Battle {battle_id} difficulty is not even or lower; skipping this battle.')
+            return False
+        # Filter: only attack ships with medium or higher of either resources
+        if not self._battle_resources_ok():
+            logging.info(f'[{name}] Battle {battle_id} has no medium-or-higher resource reward; skipping this battle.')
+            return False
 
-            logging.info(f'[{self.info.get("@Name", "")}] End-to-end battle flow completed')
-            return battle_created or battle_accepted or battle_finalised
+        # Step 5: accept the battle
+        if not self.acceptBattle5(battleId=battle_id, itemDesignId=0):
+            logging.warning(f'[{name}] AcceptBattle5 failed for battle {battle_id}; stopping this battle '
+                            '(no wait, no FinaliseBattle15).')
+            return False
+        logging.info(f'[{name}] Battle {battle_id} accepted.')
+
+        # Step 6: the owner's wait, which begins only after the successful AcceptBattle5
+        try:
+            self._waitBeforeFinalise(battle_id, sleep, clock)
+        except KeyboardInterrupt:
+            logging.warning(f'[{name}] Interrupted during the wait: battle {battle_id} was left unfinalised '
+                            '(FinaliseBattle15 was not sent). The next CreateBattle9 may be refused until the '
+                            'server clears this battle.')
+            raise
+
+        # Step 7: finalise. Parameters verified against mitmproxy capture:
+        # - clientEndFrame: real client sends 2400-2600 (battle frame count); use 2428
+        # - clientResultString: real client sends empty string ""
+        # - attackingShipHp: real client sends actual ship HP (e.g. 4000); use our actual_client_hp
+        finalised = self.finaliseBattle15(
+            battleId=battle_id,
+            clientOutcomeType=1,
+            clientEndFrame=2428,
+            clientResultString="",
+            attackingShipHp=actual_client_hp,
+            clientVersion="0.999.59",
+        )
+        if not finalised:
+            logging.warning(f'[{name}] FinaliseBattle15 failed for battle {battle_id}.')
+
+        # Step 8: trophies after the battle
+        after = self.readTrophies()
+        self.lastBattleTrophies = (before, after)
+        if after is None:
+            logging.warning(f"[{name}] Could not read the account's trophies after the battle.")
+        else:
+            logging.info(f'[{name}] Trophies after the battle: {after} (before: {before})')
+
+        if finalised:
+            logging.info(f'[{name}] End-to-end battle flow completed')
+        else:
+            logging.info(f'[{name}] End-to-end battle flow stopped after FinaliseBattle15 failed')
+        return bool(finalised)
+
+    def _createBattleBattleRecord(self):
+        """Return the Battle dict from the last CreateBattle9 reply, or None."""
+        result = getattr(self, "createBattle9Result", None)
+        if not isinstance(result, dict):
+            return None
+        battle_service = result.get("BattleService", result)
+        if not isinstance(battle_service, dict):
+            return None
+        wrapper = battle_service.get("CreateBattle9") or battle_service.get("CreateBattle") or {}
+        if not isinstance(wrapper, dict):
+            return None
+        battle = wrapper.get("Battle")
+        if isinstance(battle, list):
+            battle = battle[0] if battle else None
+        if isinstance(battle, dict):
+            return battle
+        # Some replies nest the battle differently; fall back to a top-level Battle.
+        top = result.get("Battle")
+        if isinstance(top, dict):
+            return top
+        if isinstance(top, list) and top:
+            return top[0] if isinstance(top[0], dict) else None
+        return None
+
+    @staticmethod
+    def _int_or_none(value):
+        try:
+            if value is None:
+                return None
+            # xmltodict keeps attributes as strings
+            return int(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+
+    def _battle_difficulty_value(self, battle=None):
+        """Return a normalized difficulty label: 'even', 'lower', 'higher', or None."""
+        if battle is None:
+            battle = self._createBattleBattleRecord()
+        if not isinstance(battle, dict):
+            # Allow a directly-provided difficulty on self
+            battle = {}
+        # Explicit label fields
+        for key in ("@Difficulty", "@PotentialTrophyReward", "@TrophyDifficulty", "@difficulty"):
+            val = battle.get(key)
+            if val is not None:
+                text = str(val).strip().upper()
+                if text in ("EVEN", "0", "POTENTIALTROPHYREWARD.EVEN"):
+                    return "even"
+                if text in ("LOWER", "1", "POTENTIALTROPHYREWARD.LOWER"):
+                    return "lower"
+                if text in ("HIGHER", "2", "POTENTIALTROPHYREWARD.HIGHER"):
+                    return "higher"
+                # numeric enum
+                try:
+                    n = int(text)
+                    if n == 0:
+                        return "even"
+                    if n == 1:
+                        return "lower"
+                    if n == 2:
+                        return "higher"
+                except ValueError:
+                    pass
+        # Compute from WinTrophyResult / LoseTrophyResult (default path, 1.3x band)
+        win = self._int_or_none(battle.get("@WinTrophyResult"))
+        lose = self._int_or_none(battle.get("@LoseTrophyResult"))
+        if win is not None and lose is not None:
+            if win < 1:
+                return None
+            # 1.3x band -> EVEN
+            if win * 1.3 > lose and lose * 1.3 > win:
+                return "even"
+            if win >= lose:
+                return "higher"
+            return "lower"
+        return None
+
+    def _battle_difficulty_ok(self):
+        """True when the battle's difficulty is even or lower (or unknown)."""
+        value = self._battle_difficulty_value()
+        if value is None:
+            # Unknown difficulty: do not block (preserve existing behaviour)
+            return True
+        return value in ("even", "lower")
+
+    @staticmethod
+    def _resource_tier(ratio):
+        # ratio = win result / capacity
+        if ratio is None:
+            return None
+        try:
+            r = float(ratio)
+        except (TypeError, ValueError):
+            return None
+        if r <= 0.03:
+            return 0  # BARREN
+        if r <= 0.06:
+            return 1  # POOR
+        if r <= 0.09:
+            return 2  # MEDIUM
+        if r <= 0.20:
+            return 3  # WEALTHY
+        return 4  # JACKPOT
+
+    def _capacity_for(self, kind, battle=None):
+        # kind: 'mineral' or 'gas'
+        if battle is None:
+            battle = self._createBattleBattleRecord() or {}
+        if not isinstance(battle, dict):
+            battle = {}
+        # Explicit capacity fields
+        if kind == "mineral":
+            for key in ("@MineralCapacity", "@AttackingShipMineralCapacity", "@AttackerMineralCapacity", "@mineral_capacity"):
+                v = self._int_or_none(battle.get(key))
+                if v is not None and v > 0:
+                    return v
+        else:
+            for key in ("@GasCapacity", "@AttackingShipGasCapacity", "@AttackerGasCapacity", "@gas_capacity"):
+                v = self._int_or_none(battle.get(key))
+                if v is not None and v > 0:
+                    return v
+        # Fall back to ship data capacity computation
+        try:
+            ship = self._shipRecord() if hasattr(self, "_shipRecord") else None
+        except Exception:
+            ship = None
+        if isinstance(ship, dict):
+            # capacity from design + storage rooms
+            design_id = ship.get("@ShipDesignId")
+            designs = getattr(self, "shipDesigns", None)
+            base = 0
+            if isinstance(designs, dict):
+                ds = designs.get("ShipDesign", [])
+                if isinstance(ds, dict):
+                    ds = [ds]
+                for d in ds or []:
+                    if isinstance(d, dict) and d.get("@ShipDesignId") == design_id:
+                        if kind == "mineral":
+                            base = self._int_or_none(d.get("@MineralCapacity")) or 0
+                        else:
+                            base = self._int_or_none(d.get("@GasCapacity")) or 0
+                        break
+            # storage rooms
+            rooms = ship.get("Rooms")
+            if isinstance(rooms, dict):
+                rooms = rooms.get("Room", [])
+            if isinstance(rooms, dict):
+                rooms = [rooms]
+            for room in rooms or []:
+                if not isinstance(room, dict):
+                    continue
+                # Need room design capacity; skip without design catalog (complex)
+            if base and base > 0:
+                return base
+        return None
+
+    def _resource_tier_for(self, kind, battle=None):
+        if battle is None:
+            battle = self._createBattleBattleRecord() or {}
+        if not isinstance(battle, dict):
+            battle = {}
+        # Explicit tier fields
+        tier_keys = {
+            "mineral": ("@MineralTier", "@MineralResource", "@PotentialResourceRewardMineral", "@mineral_tier"),
+            "gas": ("@GasTier", "@GasResource", "@PotentialResourceRewardGas", "@gas_tier"),
+        }
+        for key in tier_keys[kind]:
+            val = battle.get(key)
+            if val is not None:
+                text = str(val).strip().upper()
+                mapping = {"BARREN": 0, "POOR": 1, "MEDIUM": 2, "WEALTHY": 3, "JACKPOT": 4}
+                if text in mapping:
+                    return mapping[text]
+                try:
+                    return int(text)
+                except ValueError:
+                    pass
+        # Compute from win result / capacity
+        win_key = "@WinMineralsResult" if kind == "mineral" else "@WinGasResult"
+        win = self._int_or_none(battle.get(win_key))
+        cap = self._capacity_for(kind, battle)
+        if win is not None and cap is not None and cap > 0:
+            return self._resource_tier(win / cap)
+        # If a ratio is directly provided
+        for key in ("@MineralRatio", "@GasRatio"):
+            if key.lower().endswith("mineralratio") and kind != "mineral":
+                continue
+            if key.lower().endswith("gasratio") and kind != "gas":
+                continue
+            r = battle.get(key)
+            if r is not None:
+                try:
+                    return self._resource_tier(float(r))
+                except (TypeError, ValueError):
+                    pass
+        return None
+
+    def _battle_resources_ok(self):
+        """True when mineral or gas reward tier is medium (2) or higher (or unknown)."""
+        mineral_tier = self._resource_tier_for("mineral")
+        gas_tier = self._resource_tier_for("gas")
+        if mineral_tier is None and gas_tier is None:
+            # Unknown: do not block
+            return True
+        if mineral_tier is not None and mineral_tier >= 2:
+            return True
+        if gas_tier is not None and gas_tier >= 2:
+            return True
+        return False
+
+    def _waitBeforeFinalise(self, battle_id, sleep, clock) -> None:
+        """Wait BATTLE_FINALISE_WAIT_SECONDS by ``clock``, with a forced heartbeat each time ``clock`` reaches the next
+        BATTLE_WAIT_HEARTBEAT_SECONDS mark (the last one as the wait ends).
+
+        Both the end of the wait and the heartbeats follow the clock, never the number of sleeps: a sleep that returns
+        early neither shortens the wait nor sends extra HeartBeat4 requests. A KeyboardInterrupt from ``sleep``
+        propagates."""
+        name = self.info.get("@Name", "")
+        logging.info(f'[{name}] Waiting {BATTLE_FINALISE_WAIT_SECONDS} s before FinaliseBattle15 for battle '
+                     f'{battle_id}, with a heartbeat about every {BATTLE_WAIT_HEARTBEAT_SECONDS} s.')
+        started = clock()
+        next_heartbeat = started + BATTLE_WAIT_HEARTBEAT_SECONDS
+        while True:
+            now = clock()
+            if now >= next_heartbeat:
+                self._battleWaitHeartbeat(battle_id)
+                next_heartbeat = now + BATTLE_WAIT_HEARTBEAT_SECONDS
+            remaining = BATTLE_FINALISE_WAIT_SECONDS - (now - started)
+            if remaining <= 0:
+                break
+            sleep(min(next_heartbeat - now, remaining))
+        logging.info(f'[{name}] Wait over; finalising battle {battle_id}.')
+
+    def _battleWaitHeartbeat(self, battle_id) -> None:
+        """One forced HeartBeat4 during the wait. A failure is logged and the wait goes on: abandoning it would leave
+        the battle unfinalised. Forced, because the unforced throttle reads the wall clock."""
+        name = self.info.get("@Name", "")
+        try:
+            accepted = self.heartbeat(force=True)
+        except Exception as e:
+            logging.warning(f'[{name}] Heartbeat during the wait for battle {battle_id} raised: '
+                            f'{redact_secrets(str(e))}; still waiting to finalise.')
+            return
+        if not accepted:
+            logging.warning(f'[{name}] Heartbeat during the wait for battle {battle_id} was not accepted; '
+                            'still waiting to finalise.')
 
     # --- Fleet coordination methods ---
     # These are fleet-level actions that coordinate across multiple accounts.

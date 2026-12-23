@@ -1,0 +1,1353 @@
+{
+ "provenance": {
+  "source": "REA (rea-agents@latest) inspect-il2cpp-metadata over the shipping macOS client's Unity IL2CPP metadata",
+  "observed": "2026-12-15",
+  "app": {
+   "bundle_id": "com.savysoda.pixelStarships",
+   "version": "1.04",
+   "build": "19729",
+   "unity": "6000.0.85f2 (b028303d8e7d)",
+   "metadata_version": 31,
+   "artifact": "Contents/Resources/Data/il2cpp_data/Metadata/global-metadata.dat",
+   "artifact_sha256": "61ae66fe22e29b6d8fabcf4d744ad84ad8979e2ab3cf882cbda8a1a66cf945cc",
+   "distribution_channel": "InJoy (ChannelID 27)"
+  },
+  "counts": {
+   "string_literals": 28928,
+   "types": 23923,
+   "methods": 170867,
+   "images": 149,
+   "service_endpoints": 310,
+   "services": 33
+  },
+  "evidence_class": "static-analysis",
+  "note": "Client-side literal table only. It records the request templates the shipping client carries, not that the server honours them. No game version is recorded."
+ },
+ "api": {
+  "hosts": {
+   "api.pixelstarships.com": {
+    "role": "Prod (primary API)",
+    "scheme": "http+https (ATS allows insecure for pixelstarships.com)"
+   },
+   "api2.pixelstarships.com": {
+    "role": "Prod2 / api2 API host",
+    "scheme": "http+https"
+   },
+   "apiraw.pixelstarships.com": {
+    "role": "ProdRaw API host",
+    "scheme": "http+https"
+   },
+   "apibackup.pixelstarships.com": {
+    "role": "Backup API host",
+    "scheme": "http+https",
+    "note": "HTTPS GET timed out during probe"
+   },
+   "apidev.pixelstarships.com": {
+    "role": "Dev API host",
+    "scheme": "http+https"
+   },
+   "apistaging.pixelstarships.com": {
+    "role": "Staging API host",
+    "scheme": "http+https"
+   },
+   "apitest.pixelstarships.com": {
+    "role": "Test API host",
+    "scheme": "http+https"
+   },
+   "api.pixship.anjy.net": {
+    "role": "China/Xin API host (CNAME -> Alibaba Kunlun CDN, offline.specialcdnstatus.com = parked)",
+    "scheme": "https"
+   },
+   "apidev.pixship.anjy.net": {
+    "role": "ChinaDev API host (47.106.68.195, Alibaba Cloud CN)",
+    "scheme": "https"
+   },
+   "mobileapi.pixship.anjy.net": {
+    "role": "TapTap/China mobile API host (CDN-parked)",
+    "scheme": "https"
+   },
+   "assets.pixelstarships.com": {
+    "role": "Asset CDN (pss1.b-cdn.net / 169.150.236.97)",
+    "scheme": "http+https"
+   },
+   "cf.pixelstarships.com": {
+    "role": "CloudFront CDN (13.33.67.x)",
+    "scheme": "https"
+   },
+   "dokfcbc7esdbx.cloudfront.net": {
+    "role": "CloudFront asset host",
+    "scheme": "https"
+   },
+   "res.pixship.anjy.net": {
+    "role": "China resource CDN (CDN-parked)",
+    "scheme": "https"
+   },
+   "pixelstarships.s3.amazonaws.com": {
+    "role": "Legacy S3 asset bucket",
+    "scheme": "https"
+   }
+  },
+  "services": {
+   "AchievementService": [
+    "CheckAchievement",
+    "CollectAchievement",
+    "ListAchievementDesigns2",
+    "ListAchievementsOfAUser"
+   ],
+   "AllianceService": [
+    "ApproveApplicant",
+    "BorrowCharacter",
+    "CollectInfrastructureRewards",
+    "CreateAlliance2",
+    "CreateStarbase",
+    "DonateItems",
+    "DonateStarbux",
+    "ExtendDonatedCharacterDuration",
+    "GetAlliance",
+    "GetControllingStarbaseUser",
+    "GetUser",
+    "GiveCharacter",
+    "InteractWithStarbaseRoom",
+    "JoinAlliance",
+    "LeaveAlliance",
+    "ListAlliancesByChampionshipScoreRanking",
+    "ListAlliancesByRanking",
+    "ListAlliancesWithDivision",
+    "ListCharactersGivenInAlliance",
+    "ListUserInfrastructureCollection",
+    "ListUsers2",
+    "SearchAlliances",
+    "SetMembership",
+    "UpdateAlliance2"
+   ],
+   "AnimationService": [
+    "ListAnimations"
+   ],
+   "BackgroundService": [
+    "ListBackgrounds"
+   ],
+   "BattleService": [
+    "CreateEngagementBattle",
+    "CreateStarBattle5",
+    "CreateTestBattle",
+    "FinaliseBattle999",
+    "GetEngagement",
+    "JoinEngagement",
+    "ListEngagementBattles",
+    "ListEngagementBattlesForEngagement",
+    "RejectBattle2",
+    "RunFrame",
+    "ScanBattle",
+    "UpdateManualCommands",
+    "VerifyBattle2",
+    "VerifyReplayBattle"
+   ],
+   "ChallengeService": [
+    "CancelChallengeBattle",
+    "CollectReward",
+    "JoinChallenge2",
+    "ListAllChallengeDesigns2",
+    "ListChallengeLadder",
+    "UpdateLoadingPercentage"
+   ],
+   "CharacterService": [
+    "BlendCharacter",
+    "ConsumeCharacter",
+    "CopyCharacterActions",
+    "CreateCharacterAction",
+    "CreateMissionCharacter",
+    "DeleteCharacter",
+    "DeleteCharacterAction",
+    "DeleteCharacterActions",
+    "Draw",
+    "EditCharacterAction",
+    "FixInvalidEquipment",
+    "ListAllCharacterDesignActions",
+    "ListAllCharacterDesigns2",
+    "ListAllCharactersOfUser",
+    "ListAllDrawDesigns",
+    "ListCharacterActionsByShipId",
+    "MarkCharactersNotNew",
+    "MoveCharacterAction",
+    "MoveCharacterToRoom",
+    "PrestigeCharacters",
+    "PrestigeResult",
+    "RedeemItem2",
+    "RemoveItem",
+    "SetFlags",
+    "SpeedUpEgg",
+    "UnequipItems",
+    "UpgradeCharacter",
+    "WearItem"
+   ],
+   "CollectionService": [
+    "ListAllCollectionDesigns"
+   ],
+   "DesignService": [
+    "ListAllDesigns7",
+    "ListAllDynamicDesigns",
+    "ListAllStaticDesigns2"
+   ],
+   "DivisionService": [
+    "ListAllDivisionDesigns2"
+   ],
+   "FileService": [
+    "ListFiles4",
+    "ListSprites2"
+   ],
+   "GalaxyService": [
+    "CheckMarker",
+    "CollectMarker2",
+    "CollectMiningDrone",
+    "CreateEngagementMarker",
+    "DeployMiningDrone",
+    "GetStarSystemDetails",
+    "GoTo",
+    "ListDeployedMiningDrones",
+    "ListInfrastructureDesigns",
+    "ListMarkerGeneratorDesigns",
+    "ListPlanets",
+    "ListStarSystemDetails",
+    "ListStarSystemInfrastructureDesigns",
+    "ListStarSystemLinks",
+    "ListStarSystemMarkers",
+    "ListStarSystemMarkersAndUserMarkers",
+    "ListStarSystems",
+    "ListUserMarkers2",
+    "ListUserStarSystems",
+    "PurchaseFromMarker3",
+    "SpeedUpExploring",
+    "SpeedUpMining",
+    "SpeedUpTravelling",
+    "SpeedUpUserMining",
+    "UpdateMarkerMovement",
+    "UpgradeInfrastructure"
+   ],
+   "HistoryService": [
+    "PriceHistory"
+   ],
+   "ItemService": [
+    "ActivateItem5",
+    "ActivateRenameItem",
+    "CombineItem4",
+    "ConsumeItem2",
+    "DeleteAmmo",
+    "DeleteItem3",
+    "FixUnsynchronizedItems",
+    "GiftItem",
+    "ListItemDesignActions",
+    "ListItemDesigns2",
+    "ListItemsOfAShip",
+    "MarkItemsNotNew",
+    "RepairBrokenModules",
+    "SetFlags",
+    "UpdateLegendaryItems"
+   ],
+   "LadderService": [
+    "FindUserRanking",
+    "ListUsersByChampionshipScoreRanking",
+    "ListUsersByRanking"
+   ],
+   "LeagueService": [
+    "ListLeagues2"
+   ],
+   "LiveOpsService": [
+    "BuyExpiredSale",
+    "GetCatalogQuantity",
+    "GetTodayLiveOps2",
+    "ListExpiredSales"
+   ],
+   "MarketService": [
+    "ListSalesByItemDesignId",
+    "Purchase4",
+    "SellItem3"
+   ],
+   "MessageService": [
+    "ActionMessage",
+    "CollectGiftReward",
+    "CollectReward2",
+    "DeleteAllianceMessage",
+    "ListActiveMarketplaceMessages5",
+    "ListActiveMarketplaceMessages6",
+    "ListImportantMessagesForUser",
+    "ListMessagesForChannelKey",
+    "ListMessagesForChannelKeyAndActivityType",
+    "ListPrivateMessages",
+    "ListSystemMessagesForUser3",
+    "SendAllianceAnnouncementMessage",
+    "SendAllianceMessage2",
+    "SendAllianceReplay",
+    "SendMessage3",
+    "SendPrivateMessage3",
+    "ShareReplayFriend",
+    "UpdateUnreadMessages"
+   ],
+   "MissionService": [
+    "CollectExplorationReward",
+    "ListAllMissionDesigns4",
+    "ListCompletedMissionEvents",
+    "TestMission"
+   ],
+   "PromotionService": [
+    "FixUserPromotions",
+    "ListAllPromotionDesigns2"
+   ],
+   "ResearchService": [
+    "AddResearch",
+    "CancelResearch",
+    "ListAllResearchDesigns2",
+    "ListAllResearches",
+    "SpeedUpResearchUsingBoostGauge",
+    "SpeedUpResearchUsingCredits"
+   ],
+   "RewardService": [
+    "BuyReward2",
+    "ListAllRewardDesigns2"
+   ],
+   "RoomDesignSpriteService": [
+    "ListRoomDesignSprites2"
+   ],
+   "RoomService": [
+    "AddItemIdToRoom",
+    "BuyMissile4",
+    "BuyRoom2",
+    "CancelRoomUpgrade",
+    "CollectAllResources",
+    "CollectResources3",
+    "CollectSalvageItems",
+    "CopyRoomActions",
+    "CreateRoomAction",
+    "DeleteRoomAction",
+    "DeleteRoomActions",
+    "EditRoomAction",
+    "ListActionTypes2",
+    "ListAllRoomActionsOfShip",
+    "ListConditionTypes2",
+    "ListCraftDesigns",
+    "ListMissileDesigns",
+    "ListRoomDesignPurchase",
+    "ListRoomDesigns2",
+    "ListRoomsViaAccessToken",
+    "MoveItemIdToRoom3",
+    "MoveRoom",
+    "MoveRoomAction",
+    "RebuildAmmo3",
+    "Refill2",
+    "RemoveItemIdFromRoom",
+    "RemoveRoom",
+    "SetRoomPriority",
+    "SetTargetManufactureString",
+    "SpeedUpBuildingMissilesUsingCredits",
+    "SpeedUpRoomConstructionUsingBoostGauge",
+    "SpeedUpRoomConstructionUsingCredits",
+    "SwapRoom",
+    "UpdateItemIdsForRoom2",
+    "UpgradeRoom2"
+   ],
+   "SeasonService": [
+    "ListAllSeasonDesigns",
+    "RushToNextTier"
+   ],
+   "SettingService": [
+    "GetLatestVersion4",
+    "ListAllNewsDesigns"
+   ],
+   "ShipService": [
+    "ChooseShip2",
+    "CustomiseShip3",
+    "GetCurrentResources",
+    "GetShipByUserId",
+    "GetShipLayout2",
+    "InspectShip2",
+    "InspectShipViaShipId",
+    "InspectStarbase",
+    "InspectStarbaseViaShipId",
+    "ListAllShipDesigns2",
+    "ListShipLayouts",
+    "SaveShipLayout",
+    "ScanShip4",
+    "SpeedUpShipConstructionUsingBoostGauge",
+    "SpeedUpShipUpgradeUsingCredits2",
+    "TransformShip",
+    "UpdateShipSkin",
+    "UpdateShipStickers",
+    "UpgradeShip"
+   ],
+   "SituationService": [
+    "ListSituationDesigns",
+    "ListSituations"
+   ],
+   "StatsService": [
+    "CrashTest",
+    "MalformedAchievementDesignTest"
+   ],
+   "TaskService": [
+    "CollectTaskCompletion",
+    "ListAllTaskDesigns2",
+    "ListTasksOfAUser",
+    "RerollDailyTask",
+    "RerollDailyTasks"
+   ],
+   "TrainingService": [
+    "AddTraining",
+    "CancelTraining",
+    "FinishTraining",
+    "GetTrainingUpdate",
+    "ListAllTrainingDesigns2",
+    "SpeedUpTrainingUsingBoostGauge",
+    "SpeedUpTrainingUsingCredits"
+   ],
+   "UserService": [
+    "AcceptFriendRequest",
+    "AddFriend2",
+    "AddGamecenterFriends",
+    "AddStarbux2",
+    "AddStatus",
+    "AddVIPAdRewards",
+    "AuthorizeFirebaseToken",
+    "CancelFriendRequest",
+    "ClaimPleyPurchase",
+    "CollectDailyLegendaryRewards",
+    "CollectDailyReward2",
+    "ConfirmAccountDeletionCode",
+    "ConvertStarbuxToItem",
+    "ConvertStarbuxToItems",
+    "ConvertStarbuxToSupply",
+    "DeclineFriendRequest",
+    "DeleteAccount",
+    "GenerateKey",
+    "GetCurrentUser",
+    "GetPleyPurchaseItemInfo",
+    "HeartBeat4",
+    "ListFriends",
+    "ListSkinSets2",
+    "ListSkins2",
+    "ListUserSkins",
+    "NewAccount",
+    "OptOutLegendaryLeague",
+    "PurchaseCatalog2",
+    "PurchasePromotion",
+    "PurchaseSkin",
+    "PurchaseStarbux4",
+    "PusherAuth",
+    "RedeemCode",
+    "RegisterUser4",
+    "RemoveFriend",
+    "RemoveStatus",
+    "ReportUser",
+    "ReportUser2",
+    "RushBoostGauge",
+    "SearchUser",
+    "SearchUsers",
+    "SetAdvertisementIntent",
+    "SetAmmoSkins",
+    "SetAuthenticationType",
+    "SetCreatorCode",
+    "SetGenderType",
+    "SetRaceType",
+    "SetSkin4",
+    "SetStarshipName2",
+    "SetTipStatus",
+    "SetTutorialStatus",
+    "SetWishlist",
+    "SubmitQuiz",
+    "UnignoreUser",
+    "UpdateUserLanguageKey",
+    "UseIconForAchievement",
+    "UserEmailPasswordAuthorize4",
+    "UserFacebookAuthorize",
+    "UserGameCenterAuthorize",
+    "UserGooglePlayAuthorize",
+    "UserKeyPasswordAuthorize",
+    "UserNowGGAuthorize",
+    "VIPBoost",
+    "VerifyEmail",
+    "VerifyEmailVerificationCode"
+   ]
+  },
+  "service_endpoint_count": 310,
+  "service_count": 33,
+  "query_parameters": {
+   "AchievementService": {
+    "CheckAchievement": [],
+    "CollectAchievement": [],
+    "ListAchievementDesigns2": [],
+    "ListAchievementsOfAUser": []
+   },
+   "AllianceService": {
+    "ApproveApplicant": [],
+    "BorrowCharacter": [],
+    "CollectInfrastructureRewards": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "CreateAlliance2": [
+     "accessToken",
+     "allianceSpriteId",
+     "minTrophyRequired",
+     "requiresApproval"
+    ],
+    "CreateStarbase": [],
+    "DonateItems": [],
+    "DonateStarbux": [],
+    "ExtendDonatedCharacterDuration": [],
+    "GetAlliance": [],
+    "GetControllingStarbaseUser": [],
+    "GetUser": [],
+    "GiveCharacter": [],
+    "InteractWithStarbaseRoom": [],
+    "JoinAlliance": [],
+    "LeaveAlliance": [],
+    "ListAlliancesByChampionshipScoreRanking": [
+     "accessToken",
+     "to"
+    ],
+    "ListAlliancesByRanking": [],
+    "ListAlliancesWithDivision": [],
+    "ListCharactersGivenInAlliance": [],
+    "ListUserInfrastructureCollection": [],
+    "ListUsers2": [],
+    "SearchAlliances": [],
+    "SetMembership": [],
+    "UpdateAlliance2": []
+   },
+   "AnimationService": {
+    "ListAnimations": []
+   },
+   "BackgroundService": {
+    "ListBackgrounds": []
+   },
+   "BattleService": {
+    "CreateEngagementBattle": [
+     "accessToken",
+     "attackingGroupUserId",
+     "checksum",
+     "clientDateTime",
+     "defendingGroupUserId"
+    ],
+    "CreateStarBattle5": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "searchNumber",
+     "value"
+    ],
+    "CreateTestBattle": [],
+    "FinaliseBattle999": [
+     "accessToken",
+     "attackingShipHp",
+     "checksum",
+     "clientEndFrame",
+     "clientOutcomeType",
+     "clientResultString",
+     "clientVersion"
+    ],
+    "GetEngagement": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "JoinEngagement": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "engagementSide"
+    ],
+    "ListEngagementBattles": [
+     "accessToken",
+     "clientDateTime",
+     "skip"
+    ],
+    "ListEngagementBattlesForEngagement": [
+     "accessToken",
+     "clientDateTime",
+     "skip",
+     "take"
+    ],
+    "RejectBattle2": [],
+    "RunFrame": [],
+    "ScanBattle": [],
+    "UpdateManualCommands": [],
+    "VerifyBattle2": [
+     "accessToken",
+     "attackingShipHp",
+     "battleSyncEntity",
+     "checksum",
+     "clientEndFrame",
+     "clientOutcomeType",
+     "clientResultString",
+     "description",
+     "score",
+     "syncErrorType",
+     "syncStatus"
+    ],
+    "VerifyReplayBattle": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "defendingClientEndFrame",
+     "defendingClientOutcomeType"
+    ]
+   },
+   "ChallengeService": {
+    "CancelChallengeBattle": [],
+    "CollectReward": [],
+    "JoinChallenge2": [],
+    "ListAllChallengeDesigns2": [],
+    "ListChallengeLadder": [
+     "accessToken"
+    ],
+    "UpdateLoadingPercentage": []
+   },
+   "CharacterService": {
+    "BlendCharacter": [],
+    "ConsumeCharacter": [],
+    "CopyCharacterActions": [],
+    "CreateCharacterAction": [],
+    "CreateMissionCharacter": [],
+    "DeleteCharacter": [],
+    "DeleteCharacterAction": [],
+    "DeleteCharacterActions": [],
+    "Draw": [],
+    "EditCharacterAction": [],
+    "FixInvalidEquipment": [],
+    "ListAllCharacterDesignActions": [],
+    "ListAllCharacterDesigns2": [],
+    "ListAllCharactersOfUser": [],
+    "ListAllDrawDesigns": [],
+    "ListCharacterActionsByShipId": [],
+    "MarkCharactersNotNew": [],
+    "MoveCharacterAction": [],
+    "MoveCharacterToRoom": [],
+    "PrestigeCharacters": [],
+    "PrestigeResult": [
+     "characterDesignId2"
+    ],
+    "RedeemItem2": [],
+    "RemoveItem": [],
+    "SetFlags": [],
+    "SpeedUpEgg": [],
+    "UnequipItems": [
+     "accessToken"
+    ],
+    "UpgradeCharacter": [],
+    "WearItem": []
+   },
+   "CollectionService": {
+    "ListAllCollectionDesigns": []
+   },
+   "DesignService": {
+    "ListAllDesigns7": [],
+    "ListAllDynamicDesigns": [],
+    "ListAllStaticDesigns2": []
+   },
+   "DivisionService": {
+    "ListAllDivisionDesigns2": []
+   },
+   "FileService": {
+    "ListFiles4": [],
+    "ListSprites2": []
+   },
+   "GalaxyService": {
+    "CheckMarker": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "CollectMarker2": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "CollectMiningDrone": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "CreateEngagementMarker": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "cost",
+     "engagementType"
+    ],
+    "DeployMiningDrone": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "GetStarSystemDetails": [
+     "accessToken"
+    ],
+    "GoTo": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "ListDeployedMiningDrones": [],
+    "ListInfrastructureDesigns": [
+     "designVersion"
+    ],
+    "ListMarkerGeneratorDesigns": [
+     "clientDateTime",
+     "designVersion"
+    ],
+    "ListPlanets": [
+     "designVersion"
+    ],
+    "ListStarSystemDetails": [],
+    "ListStarSystemInfrastructureDesigns": [
+     "designVersion"
+    ],
+    "ListStarSystemLinks": [],
+    "ListStarSystemMarkers": [],
+    "ListStarSystemMarkersAndUserMarkers": [],
+    "ListStarSystems": [
+     "designVersion"
+    ],
+    "ListUserMarkers2": [],
+    "ListUserStarSystems": [],
+    "PurchaseFromMarker3": [
+     "accessToken",
+     "argument",
+     "purchaseItemString",
+     "starbuxConversion"
+    ],
+    "SpeedUpExploring": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "SpeedUpMining": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "SpeedUpTravelling": [],
+    "SpeedUpUserMining": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "UpdateMarkerMovement": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "UpgradeInfrastructure": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "starSystemInfrastructureId"
+    ]
+   },
+   "HistoryService": {
+    "PriceHistory": []
+   },
+   "ItemService": {
+    "ActivateItem5": [
+     "accessToken",
+     "argument",
+     "checksum",
+     "clientDateTime",
+     "quantity",
+     "targetId"
+    ],
+    "ActivateRenameItem": [],
+    "CombineItem4": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "itemDesignId",
+     "quantity"
+    ],
+    "ConsumeItem2": [],
+    "DeleteAmmo": [
+     "accessToken",
+     "remainingQuantity",
+     "roomId",
+     "targetItemDesignString"
+    ],
+    "DeleteItem3": [
+     "accessToken",
+     "remainingQuantity"
+    ],
+    "FixUnsynchronizedItems": [],
+    "GiftItem": [],
+    "ListItemDesignActions": [],
+    "ListItemDesigns2": [],
+    "ListItemsOfAShip": [],
+    "MarkItemsNotNew": [],
+    "RepairBrokenModules": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "itemid",
+     "quantity"
+    ],
+    "SetFlags": [
+     "accessToken",
+     "flags"
+    ],
+    "UpdateLegendaryItems": []
+   },
+   "LadderService": {
+    "FindUserRanking": [],
+    "ListUsersByChampionshipScoreRanking": [
+     "accessToken",
+     "to"
+    ],
+    "ListUsersByRanking": []
+   },
+   "LeagueService": {
+    "ListLeagues2": []
+   },
+   "LiveOpsService": {
+    "BuyExpiredSale": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "GetCatalogQuantity": [],
+    "GetTodayLiveOps2": [
+     "deviceType"
+    ],
+    "ListExpiredSales": []
+   },
+   "MarketService": {
+    "ListSalesByItemDesignId": [
+     "from",
+     "saleStatus",
+     "to"
+    ],
+    "Purchase4": [
+     "accessToken",
+     "allowConversion",
+     "checksum",
+     "clientDateTime"
+    ],
+    "SellItem3": []
+   },
+   "MessageService": {
+    "ActionMessage": [],
+    "CollectGiftReward": [],
+    "CollectReward2": [],
+    "DeleteAllianceMessage": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "ListActiveMarketplaceMessages5": [
+     "accessToken",
+     "currencyType",
+     "itemDesignId",
+     "rarity",
+     "userId"
+    ],
+    "ListActiveMarketplaceMessages6": [
+     "accessToken",
+     "currencyType",
+     "itemDesignId",
+     "rarity",
+     "userId"
+    ],
+    "ListImportantMessagesForUser": [],
+    "ListMessagesForChannelKey": [],
+    "ListMessagesForChannelKeyAndActivityType": [
+     "accessToken",
+     "activityType"
+    ],
+    "ListPrivateMessages": [],
+    "ListSystemMessagesForUser3": [],
+    "SendAllianceAnnouncementMessage": [],
+    "SendAllianceMessage2": [],
+    "SendAllianceReplay": [],
+    "SendMessage3": [],
+    "SendPrivateMessage3": [],
+    "ShareReplayFriend": [],
+    "UpdateUnreadMessages": [
+     "accessToken"
+    ]
+   },
+   "MissionService": {
+    "CollectExplorationReward": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "ListAllMissionDesigns4": [],
+    "ListCompletedMissionEvents": [],
+    "TestMission": []
+   },
+   "PromotionService": {
+    "FixUserPromotions": [],
+    "ListAllPromotionDesigns2": []
+   },
+   "ResearchService": {
+    "AddResearch": [],
+    "CancelResearch": [],
+    "ListAllResearchDesigns2": [],
+    "ListAllResearches": [],
+    "SpeedUpResearchUsingBoostGauge": [],
+    "SpeedUpResearchUsingCredits": []
+   },
+   "RewardService": {
+    "BuyReward2": [],
+    "ListAllRewardDesigns2": []
+   },
+   "RoomDesignSpriteService": {
+    "ListRoomDesignSprites2": []
+   },
+   "RoomService": {
+    "AddItemIdToRoom": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "itemId"
+    ],
+    "BuyMissile4": [
+     "accessToken",
+     "itemDesignString",
+     "manufactureStartDate",
+     "targetItemDesignString"
+    ],
+    "BuyRoom2": [],
+    "CancelRoomUpgrade": [],
+    "CollectAllResources": [],
+    "CollectResources3": [
+     "accessToken",
+     "amount",
+     "checksum",
+     "collectDate"
+    ],
+    "CollectSalvageItems": [],
+    "CopyRoomActions": [],
+    "CreateRoomAction": [],
+    "DeleteRoomAction": [],
+    "DeleteRoomActions": [],
+    "EditRoomAction": [],
+    "ListActionTypes2": [
+     "designVersion"
+    ],
+    "ListAllRoomActionsOfShip": [],
+    "ListConditionTypes2": [
+     "designVersion"
+    ],
+    "ListCraftDesigns": [],
+    "ListMissileDesigns": [],
+    "ListRoomDesignPurchase": [],
+    "ListRoomDesigns2": [],
+    "ListRoomsViaAccessToken": [],
+    "MoveItemIdToRoom3": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "itemId",
+     "toRoomId"
+    ],
+    "MoveRoom": [],
+    "MoveRoomAction": [],
+    "RebuildAmmo3": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "Refill2": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "RemoveItemIdFromRoom": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "itemId"
+    ],
+    "RemoveRoom": [],
+    "SetRoomPriority": [
+     "accessToken",
+     "priority"
+    ],
+    "SetTargetManufactureString": [
+     "accessToken",
+     "targetItemDesignString"
+    ],
+    "SpeedUpBuildingMissilesUsingCredits": [],
+    "SpeedUpRoomConstructionUsingBoostGauge": [],
+    "SpeedUpRoomConstructionUsingCredits": [],
+    "SwapRoom": [
+     "accessToken",
+     "newRoomId"
+    ],
+    "UpdateItemIdsForRoom2": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "itemIds"
+    ],
+    "UpgradeRoom2": []
+   },
+   "SeasonService": {
+    "ListAllSeasonDesigns": [
+     "clientDateTime",
+     "designVersion",
+     "languageKey"
+    ],
+    "RushToNextTier": []
+   },
+   "SettingService": {
+    "GetLatestVersion4": [
+     "deviceType"
+    ],
+    "ListAllNewsDesigns": [
+     "designVersion"
+    ]
+   },
+   "ShipService": {
+    "ChooseShip2": [
+     "accessToken",
+     "raceType",
+     "shipDesignId"
+    ],
+    "CustomiseShip3": [],
+    "GetCurrentResources": [],
+    "GetShipByUserId": [
+     "accessToken",
+     "clientDateTime"
+    ],
+    "GetShipLayout2": [
+     "accessToken"
+    ],
+    "InspectShip2": [
+     "accessToken"
+    ],
+    "InspectShipViaShipId": [
+     "accessToken"
+    ],
+    "InspectStarbase": [
+     "accessToken"
+    ],
+    "InspectStarbaseViaShipId": [
+     "accessToken"
+    ],
+    "ListAllShipDesigns2": [],
+    "ListShipLayouts": [
+     "accessToken"
+    ],
+    "SaveShipLayout": [
+     "accessToken",
+     "shipId",
+     "shipLayoutName"
+    ],
+    "ScanShip4": [
+     "accessToken",
+     "battleId",
+     "isTournament"
+    ],
+    "SpeedUpShipConstructionUsingBoostGauge": [],
+    "SpeedUpShipUpgradeUsingCredits2": [],
+    "TransformShip": [],
+    "UpdateShipSkin": [],
+    "UpdateShipStickers": [],
+    "UpgradeShip": []
+   },
+   "SituationService": {
+    "ListSituationDesigns": [],
+    "ListSituations": []
+   },
+   "StatsService": {
+    "CrashTest": [],
+    "MalformedAchievementDesignTest": []
+   },
+   "TaskService": {
+    "CollectTaskCompletion": [
+     "accessToken"
+    ],
+    "ListAllTaskDesigns2": [],
+    "ListTasksOfAUser": [],
+    "RerollDailyTask": [
+     "accessToken"
+    ],
+    "RerollDailyTasks": []
+   },
+   "TrainingService": {
+    "AddTraining": [],
+    "CancelTraining": [],
+    "FinishTraining": [],
+    "GetTrainingUpdate": [
+     "accessToken"
+    ],
+    "ListAllTrainingDesigns2": [],
+    "SpeedUpTrainingUsingBoostGauge": [],
+    "SpeedUpTrainingUsingCredits": []
+   },
+   "UserService": {
+    "AcceptFriendRequest": [],
+    "AddFriend2": [],
+    "AddGamecenterFriends": [],
+    "AddStarbux2": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "AddStatus": [],
+    "AddVIPAdRewards": [
+     "accessToken",
+     "checksum"
+    ],
+    "AuthorizeFirebaseToken": [],
+    "CancelFriendRequest": [],
+    "ClaimPleyPurchase": [],
+    "CollectDailyLegendaryRewards": [],
+    "CollectDailyReward2": [],
+    "ConfirmAccountDeletionCode": [],
+    "ConvertStarbuxToItem": [],
+    "ConvertStarbuxToItems": [],
+    "ConvertStarbuxToSupply": [],
+    "DeclineFriendRequest": [],
+    "DeleteAccount": [
+     "accessToken",
+     "checksum"
+    ],
+    "GenerateKey": [],
+    "GetCurrentUser": [],
+    "GetPleyPurchaseItemInfo": [],
+    "HeartBeat4": [],
+    "ListFriends": [],
+    "ListSkinSets2": [
+     "clientDateTime",
+     "designVersion"
+    ],
+    "ListSkins2": [
+     "clientDateTime",
+     "designVersion"
+    ],
+    "ListUserSkins": [],
+    "NewAccount": [],
+    "OptOutLegendaryLeague": [],
+    "PurchaseCatalog2": [],
+    "PurchasePromotion": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "PurchaseSkin": [
+     "accessToken",
+     "checksum",
+     "clientDateTime"
+    ],
+    "PurchaseStarbux4": [
+     "accessToken",
+     "deviceType",
+     "isProduction",
+     "promotionDesignId",
+     "starbux",
+     "transactionKey"
+    ],
+    "PusherAuth": [],
+    "RedeemCode": [],
+    "RegisterUser4": [],
+    "RemoveFriend": [],
+    "RemoveStatus": [],
+    "ReportUser": [],
+    "ReportUser2": [],
+    "RushBoostGauge": [],
+    "SearchUser": [],
+    "SearchUsers": [],
+    "SetAdvertisementIntent": [
+     "accessToken",
+     "argument"
+    ],
+    "SetAmmoSkins": [
+     "accessToken",
+     "skinSetId"
+    ],
+    "SetAuthenticationType": [],
+    "SetCreatorCode": [],
+    "SetGenderType": [],
+    "SetRaceType": [],
+    "SetSkin4": [
+     "accessToken",
+     "applyAll",
+     "id",
+     "skinId",
+     "skinSetId"
+    ],
+    "SetStarshipName2": [],
+    "SetTipStatus": [
+     "accessToken"
+    ],
+    "SetTutorialStatus": [],
+    "SetWishlist": [
+     "accessToken",
+     "checksum",
+     "clientDateTime",
+     "itemId",
+     "wishlistString"
+    ],
+    "SubmitQuiz": [],
+    "UnignoreUser": [],
+    "UpdateUserLanguageKey": [],
+    "UseIconForAchievement": [],
+    "UserEmailPasswordAuthorize4": [
+     "accessToken",
+     "checksum",
+     "deviceKey",
+     "email",
+     "isWeb",
+     "languageKey",
+     "password"
+    ],
+    "UserFacebookAuthorize": [],
+    "UserGameCenterAuthorize": [],
+    "UserGooglePlayAuthorize": [],
+    "UserKeyPasswordAuthorize": [],
+    "UserNowGGAuthorize": [],
+    "VIPBoost": [],
+    "VerifyEmail": [
+     "accessToken",
+     "checksum"
+    ],
+    "VerifyEmailVerificationCode": []
+   }
+  },
+  "templated_method_paths": [
+   "/BattleService/{0}?battleId={1}&clientOutcomeType={2}&clientEndFrame={3}&clientResultString={4}&attackingShipHp={5}&checksum={6}&clientVersion={7}&accessToken={8}",
+   "/BattleService/{0}?battleId={1}&itemDesignId={2}&clientDateTime={3}&checksum={4}&accessToken={5}",
+   "/BattleService/{0}?clientHp={1}&clientDateTime={2}&checksum={3}&accessToken={4}&itemDesignId={5}",
+   "/BattleService/{0}?take={1}&skip={2}&accessToken={3}&clientDateTime={4}",
+   "/MissionService/{0}?battleId={1}&missionEventId={2}&clientDateTime={3}&clientNumber={4}&checksum={5}&accessToken={6}",
+   "/MissionService/{0}?missionDesignId={1}&messageId={2}&clientDateTime={3}&checksum={4}&accessToken={5}",
+   "/MissionService/{0}?missionDesignId={1}&missionEventId={2}&messageId={3}&clientDateTime={4}&clientNumber={5}&checksum={6}&accessToken={7}",
+   "/UserService/{0}?userId={1}&accessToken={2}"
+  ],
+  "versioned_method_names": [
+   "AcceptBattle4",
+   "AcceptBattle5",
+   "CreateAndAcceptBattle3",
+   "CreateAndAcceptBattle4",
+   "CreateBattle8",
+   "CreateBattle9",
+   "CreateBattleFromMarker2",
+   "CreateChallengeBattle2",
+   "CreateFriendlyBattle5",
+   "CreateFriendlyBattle6",
+   "CreateMission2",
+   "CreateMission3",
+   "CreateRaidBattle4",
+   "CreateRaidBattle6",
+   "DeviceLogin16",
+   "DeviceLogin17",
+   "FinaliseBattle14",
+   "FinaliseBattle15",
+   "GetBattle2",
+   "GetBattle3",
+   "GetLiveAIBattle2",
+   "GetUnsyncBattle2",
+   "ListAllUserDataFirst2",
+   "ListMissionBattles2",
+   "ListPvPAndLLPvPBattles2",
+   "RevengeBattle6",
+   "RevengeBattle7",
+   "RevengeBattleById2",
+   "RunVoid0",
+   "RunVoidRef2",
+   "Select1",
+   "SelectEvent3",
+   "SelectEvent4",
+   "SelectInstantMission3",
+   "SelectInstantMission4",
+   "SpeedUpShipHp2",
+   "UploadDataL2"
+  ],
+  "realtime": {
+   "websocket_path": "/heartbeatSocket?accessToken=",
+   "rest_fallback": "/UserService/HeartBeat4?clientDateTime=",
+   "pusher": "pusherapp.com"
+  }
+ },
+ "third_party_hosts": [
+  "172.20.10.4",
+  "access.line.me",
+  "accounts.google.com",
+  "admin.pixship.anjy.net",
+  "admindev.pixship.anjy.net",
+  "api.line.me",
+  "api.nexus-dev.gg",
+  "api.nexus.gg",
+  "api.twitter.com",
+  "auth",
+  "collect.analytics.unity3d.com",
+  "config.services.api.unity.com",
+  "connect.facebook.net",
+  "details",
+  "developers.facebook.com",
+  "discord.com",
+  "docs.unity3d.com",
+  "file",
+  "github.com",
+  "graph.facebook.com",
+  "graph.{0}",
+  "http",
+  "https",
+  "iap",
+  "iap-stg.services.api.unity.com",
+  "iap.services.api.unity.com",
+  "insights-staging.unity3d.com",
+  "insights.unity3d.com",
+  "itunes.apple.com",
+  "james.newtonking.com",
+  "localhost",
+  "localhost:{0}",
+  "microsoft.com",
+  "mobileadmin.pixelstarships.com",
+  "mocktarget.url",
+  "msdn.microsoft.com",
+  "news",
+  "oauth2.googleapis.com",
+  "picsum.photos",
+  "pixelstarships.com",
+  "pixelstarships.fandom.com",
+  "pixelstarships.s3.amazonaws.com",
+  "pixelstarships.wikia.com",
+  "play.google.com",
+  "player-account.unity.com",
+  "player-auth-stg.services.api.unity.com",
+  "player-auth.services.api.unity.com",
+  "player-login.unity.com",
+  "prd.insights.analytics.unity3d.com",
+  "project-id.live-content.unity3dusercontent.com",
+  "ps.gamesun.cn",
+  "schemas.datacontract.org",
+  "schemas.microsoft.com",
+  "schemas.xmlsoap.org",
+  "seasonpass",
+  "services.api.unity.com",
+  "social-stg.services.api.unity.com",
+  "social.services.api.unity.com",
+  "someone.is.screwing.with.the.headers.com",
+  "srdebugger.stompyrobot.uk",
+  "staging.services.api.unity.com",
+  "subscription",
+  "testing.url",
+  "twitter.com",
+  "u@",
+  "unity.com",
+  "unity3d.com",
+  "webshop-stg.services.api.unity.com",
+  "webshop.services.api.unity.com",
+  "ws",
+  "wss",
+  "www.facebook.com",
+  "www.gstatic.com",
+  "www.instagram.com",
+  "www.pixelstarships.com",
+  "www.reddit.com",
+  "www.w3.org",
+  "wwwbackup.pixelstarships.com",
+  "wwwdev.pixelstarships.com",
+  "wwwstaging.pixelstarships.com",
+  "x.la"
+ ]
+}
